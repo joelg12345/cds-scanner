@@ -30,14 +30,7 @@
       max-width: 1080px;
       margin-inline: auto;
     }
-    .flash-overlay {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: 998;
-      opacity: 0;
-      transition: opacity 0.18s ease;
-    }
+    .flash-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 998; opacity: 0; transition: opacity 0.18s ease; }
     .flash-overlay.ok { background: rgba(16, 185, 129, 0.16); opacity: 1; }
     .flash-overlay.no { background: rgba(244, 63, 94, 0.18); opacity: 1; }
 
@@ -91,9 +84,10 @@
     .btn-soft-danger { background: var(--danger-bg); color: #fda4af; border-color: rgba(244,63,94,0.35); }
 
     .scanner-wrap { position: relative; margin-top: 14px; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: #050811; display: none; }
-    video { width: 100%; max-height: 320px; object-fit: cover; display: block; }
+    video { width: 100%; max-height: 340px; object-fit: cover; display: block; }
     .reticle { position: absolute; inset: 18% 12%; border: 2px dashed rgba(56, 189, 248, 0.85); border-radius: 12px; pointer-events: none; }
     .paused-banner { display: none; margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border); align-items: center; justify-content: space-between; gap: 10px; }
+    .cam-error { display: none; margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--danger-bg); border: 1px solid rgba(244,63,94,0.4); color: #fecdd3; font-size: 0.88rem; }
 
     .confirm-box { margin-top: 16px; padding: 16px; border-radius: 14px; border: 1px solid var(--border); background: #0c1324; display: none; }
     .confirm-box.ok { border-color: rgba(16, 185, 129, 0.55); background: var(--accent-bg); }
@@ -126,12 +120,13 @@
   <div class="topbar">
     <div class="brand">
       <h1>CDS Scanner</h1>
-      <p id="scanner-status">Symbol USB auto-capture armed • 10c tracking</p>
+      <p id="sync-status">Connecting live sync • USB auto-capture armed</p>
     </div>
     <div class="toolbar">
       <button class="pill-toggle on" id="toggle-sound" onclick="togglePref('sound')">Sound: ON</button>
       <button class="pill-toggle on" id="toggle-vib" onclick="togglePref('vib')">Vibrate: ON</button>
       <button class="pill-toggle on" id="toggle-autoparse" onclick="togglePref('autoPauseCam')">Auto-Pause Cam: ON</button>
+      <button class="pill-toggle" id="toggle-torch" onclick="toggleTorch()" disabled>Torch: OFF</button>
       <button class="btn-secondary" id="btn-undo" onclick="undoAction()" disabled>Undo</button>
       <button class="btn-secondary" id="btn-redo" onclick="redoAction()" disabled>Redo</button>
     </div>
@@ -164,8 +159,13 @@
       <div class="row">
         <button type="submit" class="btn-primary">Lookup &amp; Count</button>
         <button type="button" class="btn-secondary" id="cam-toggle" onclick="toggleCamera()">Start Camera</button>
+        <select id="camera-select" style="max-width:260px;" onchange="switchCameraDevice()">
+          <option value="">Default camera</option>
+        </select>
       </div>
     </form>
+
+    <div class="cam-error" id="cam-error"></div>
 
     <div class="paused-banner" id="paused-banner">
       <span class="muted">Camera auto-paused to save battery.</span>
@@ -304,13 +304,14 @@
     let lastBarcode = null;
     let codeReader = null;
     let camActive = false;
+    let torchOn = false;
+    let torchSupported = false;
     let lastScanTime = 0;
     let clearArmed = false;
     let clearTimer = null;
     const armedDeletes = new Set();
-    let libraryCache = [];
+    let eventSource = null;
 
-    // Symbol USB HID capture
     let hidBuffer = "";
     let hidLastKey = 0;
     let hidFlushTimer = null;
@@ -319,12 +320,16 @@
       const sBtn = document.getElementById("toggle-sound");
       const vBtn = document.getElementById("toggle-vib");
       const cBtn = document.getElementById("toggle-autoparse");
+      const tBtn = document.getElementById("toggle-torch");
       sBtn.textContent = `Sound: ${prefs.sound ? "ON" : "OFF"}`;
       vBtn.textContent = `Vibrate: ${prefs.vib ? "ON" : "OFF"}`;
       cBtn.textContent = `Auto-Pause Cam: ${prefs.autoPauseCam ? "ON" : "OFF"}`;
+      tBtn.textContent = `Torch: ${torchOn ? "ON" : "OFF"}`;
       sBtn.classList.toggle("on", prefs.sound);
       vBtn.classList.toggle("on", prefs.vib);
       cBtn.classList.toggle("on", prefs.autoPauseCam);
+      tBtn.classList.toggle("on", torchOn);
+      tBtn.disabled = !camActive || !torchSupported;
     }
 
     function togglePref(key) {
@@ -335,7 +340,6 @@
     }
 
     function playFeedback(eligible) {
-      // Visual flash fallback (works on iOS Safari where vibrate is blocked)
       const flash = document.getElementById("flash-overlay");
       flash.className = "flash-overlay " + (eligible ? "ok" : "no");
       setTimeout(() => { flash.className = "flash-overlay"; }, 180);
@@ -372,6 +376,7 @@
     }
 
     function updateStatsUI(s) {
+      if (!s) return;
       document.getElementById("stat-eligible").textContent = s.eligible_count;
       document.getElementById("stat-refund").textContent = `$${Number(s.refund_aud).toFixed(2)}`;
       document.getElementById("stat-ineligible").textContent = s.ineligible_count;
@@ -385,9 +390,31 @@
       document.getElementById("btn-redo").disabled = !s.can_redo;
     }
 
-    async function refreshStats() {
-      const res = await fetch("api/stats");
-      if (res.ok) updateStatsUI(await res.json());
+    function connectLiveSync() {
+      if (eventSource) eventSource.close();
+      const statusEl = document.getElementById("sync-status");
+      eventSource = new EventSource("api/events");
+      eventSource.onopen = () => {
+        statusEl.textContent = "Live multi-device sync active • USB auto-capture armed";
+      };
+      eventSource.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.payload && msg.payload.stats) {
+            updateStatsUI(msg.payload.stats);
+          }
+          if (msg.type === "scan" && msg.payload.scan) {
+            const sc = msg.payload.scan;
+            renderConfirmation(sc, "Synced scan", false);
+          }
+          if (document.getElementById("tab-history").classList.contains("active")) {
+            loadHistory();
+          }
+        } catch (_) {}
+      };
+      eventSource.onerror = () => {
+        statusEl.textContent = "Reconnecting live sync...";
+      };
     }
 
     function showTab(name, btn) {
@@ -409,7 +436,7 @@
       }
     }
 
-    function renderConfirmation(data, subText) {
+    function renderConfirmation(data, subText, withFeedback = true) {
       lastBarcode = data.barcode;
       const box = document.getElementById("confirm-box");
       box.style.display = "block";
@@ -421,8 +448,10 @@
       const badge = document.getElementById("res-badge");
       badge.textContent = data.eligible ? "10c Eligible" : "Not Eligible";
       badge.className = "badge " + (data.eligible ? "badge-ok" : "badge-no");
-      playFeedback(data.eligible);
-      showToast(data.name, `${subText} • ${data.barcode}`, data.eligible);
+      if (withFeedback) {
+        playFeedback(data.eligible);
+        showToast(data.name, `${subText} • ${data.barcode}`, data.eligible);
+      }
     }
 
     async function submitBarcode(code) {
@@ -436,7 +465,7 @@
       if (!res.ok) return;
       const data = await res.json();
       updateStatsUI(data.stats);
-      renderConfirmation(data, data.is_new ? "New barcode looked up & counted" : "Scanned & counted");
+      renderConfirmation(data, data.is_new ? "New barcode looked up & counted" : "Scanned & counted", true);
     }
 
     document.getElementById("scan-form").addEventListener("submit", async (e) => {
@@ -486,10 +515,65 @@
       }
     });
 
+    async function populateCameraList() {
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const cams = devices.filter(d => d.kind === "videoinput");
+        const sel = document.getElementById("camera-select");
+        const prev = sel.value;
+        sel.innerHTML = `<option value="">Auto camera (rear on mobile/tablet)</option>` + cams.map((c, idx) =>
+          `<option value="${c.deviceId}">${c.label || `Camera ${idx + 1}`}</option>`
+        ).join("");
+        if (prev) sel.value = prev;
+      } catch (_) {}
+    }
+
+    function detectTorchSupport() {
+      torchSupported = false;
+      torchOn = false;
+      try {
+        const video = document.getElementById("video");
+        const stream = video && video.srcObject;
+        const track = stream && stream.getVideoTracks && stream.getVideoTracks()[0];
+        if (track && typeof track.getCapabilities === "function") {
+          const caps = track.getCapabilities();
+          if (caps && caps.torch) torchSupported = true;
+        }
+      } catch (_) {}
+      syncPrefButtons();
+    }
+
+    async function toggleTorch() {
+      if (!torchSupported) return;
+      const next = !torchOn;
+      try {
+        const video = document.getElementById("video");
+        const stream = video && video.srcObject;
+        const track = stream && stream.getVideoTracks && stream.getVideoTracks()[0];
+        if (!track) return;
+        await track.applyConstraints({ advanced: [{ torch: next }] });
+        torchOn = next;
+      } catch (_) {
+        torchSupported = false;
+        torchOn = false;
+      }
+      syncPrefButtons();
+    }
+
     async function startCamera() {
+      const errEl = document.getElementById("cam-error");
+      errEl.style.display = "none";
       const btn = document.getElementById("cam-toggle");
       const wrap = document.getElementById("scanner-wrap");
       const banner = document.getElementById("paused-banner");
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        errEl.textContent = "Camera API is unavailable in this browser context (HTTPS or Home Assistant Ingress is required).";
+        errEl.style.display = "block";
+        return;
+      }
+
       if (codeReader) { codeReader.reset(); codeReader = null; }
       const hints = new Map();
       hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
@@ -500,39 +584,75 @@
         ZXing.BarcodeFormat.ITF, ZXing.BarcodeFormat.DATA_MATRIX, ZXing.BarcodeFormat.QR_CODE,
       ]);
       codeReader = new ZXing.BrowserMultiFormatReader(hints, 350);
-      banner.style.display = "none";
-      wrap.style.display = "block";
-      camActive = true;
-      btn.textContent = "Stop Camera";
-      await codeReader.decodeFromConstraints(
-        { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } },
-        "video",
-        async (result) => {
-          if (result) {
-            const now = Date.now();
-            if (now - lastScanTime < 1800) return;
-            lastScanTime = now;
-            const code = result.getText();
-            if (prefs.autoPauseCam) {
-              stopCamera(true);
+
+      const selectedId = document.getElementById("camera-select").value;
+      const constraintCandidates = selectedId
+        ? [{ video: { deviceId: { exact: selectedId }, width: { ideal: 1280 }, height: { ideal: 720 } } }]
+        : [
+            { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } },
+            { video: { facingMode: "user" } },
+            { video: true },
+          ];
+
+      let started = false;
+      let lastErr = null;
+      for (const constraints of constraintCandidates) {
+        try {
+          banner.style.display = "none";
+          wrap.style.display = "block";
+          camActive = true;
+          btn.textContent = "Stop Camera";
+          await codeReader.decodeFromConstraints(constraints, "video", async (result) => {
+            if (result) {
+              const now = Date.now();
+              if (now - lastScanTime < 1800) return;
+              lastScanTime = now;
+              const code = result.getText();
+              if (prefs.autoPauseCam) stopCamera(true);
+              await submitBarcode(code);
             }
-            await submitBarcode(code);
-          }
+          });
+          started = true;
+          await populateCameraList();
+          setTimeout(detectTorchSupport, 350);
+          break;
+        } catch (err) {
+          lastErr = err;
         }
-      );
+      }
+
+      if (!started) {
+        stopCamera(false);
+        errEl.textContent = `Could not start camera: ${lastErr && lastErr.message ? lastErr.message : "Permission denied or no camera found."}`;
+        errEl.style.display = "block";
+      }
     }
 
     function stopCamera(showPausedBanner = false) {
+      if (torchOn) {
+        try {
+          const video = document.getElementById("video");
+          const track = video && video.srcObject && video.srcObject.getVideoTracks && video.srcObject.getVideoTracks()[0];
+          if (track) track.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
+        } catch (_) {}
+      }
+      torchOn = false;
+      torchSupported = false;
       if (codeReader) { codeReader.reset(); codeReader = null; }
       camActive = false;
       document.getElementById("scanner-wrap").style.display = "none";
       document.getElementById("paused-banner").style.display = showPausedBanner ? "flex" : "none";
       document.getElementById("cam-toggle").textContent = "Start Camera";
+      syncPrefButtons();
     }
 
     async function toggleCamera() {
       if (camActive) stopCamera(false);
       else await startCamera();
+    }
+
+    async function switchCameraDevice() {
+      if (camActive) await startCamera();
     }
 
     document.addEventListener("visibilitychange", () => {
@@ -586,7 +706,7 @@
       if (!res.ok) return;
       const data = await res.json();
       updateStatsUI(data.stats);
-      renderConfirmation(data, data.added_scan ? "Manual drink saved & added to bag" : "Manual drink saved");
+      renderConfirmation(data, data.added_scan ? "Manual drink saved & added to bag" : "Manual drink saved", true);
       document.getElementById("man-name").value = "";
       document.getElementById("man-barcode").value = "";
     });
@@ -637,8 +757,8 @@
       const q = document.getElementById("search-input").value;
       const res = await fetch(`api/products?q=${encodeURIComponent(q)}`);
       if (!res.ok) return;
-      libraryCache = await res.json();
-      document.getElementById("library-body").innerHTML = libraryCache.map(p => {
+      const items = await res.json();
+      document.getElementById("library-body").innerHTML = items.map(p => {
         const isArmed = armedDeletes.has(p.barcode);
         const safeName = (p.name || "").replace(/"/g, "&quot;");
         const safeQty = (p.quantity || "").replace(/"/g, "&quot;");
@@ -802,7 +922,8 @@
     }
 
     syncPrefButtons();
-    refreshStats();
+    populateCameraList();
+    connectLiveSync();
   </script>
 </body>
 </html>
