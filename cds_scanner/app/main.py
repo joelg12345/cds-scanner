@@ -341,7 +341,7 @@ async def lookup_open_food_facts(barcode: str) -> tuple[str, str]:
     if not opts.get("open_food_facts_lookup", True):
         return "Unknown Drink", ""
     url = f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
-    headers = {"User-Agent": "CDSScannerHA/1.6.1 (homeassistant-local-app)"}
+    headers = {"User-Agent": "CDSScannerHA/1.6.2 (homeassistant-local-app)"}
     try:
         async with httpx.AsyncClient(timeout=5.0, headers=headers) as client:
             r = await client.get(url, params={"fields": "product_name,brands,quantity"})
@@ -406,6 +406,89 @@ async def api_events(request: Request):
 @app.get("/api/stats")
 async def api_stats():
     return compute_stats()
+
+
+@app.get("/api/suggest")
+async def api_suggest(q: str = ""):
+    query = q.strip()
+    if len(query) < 2:
+        return []
+
+    results = []
+    seen_barcodes = set()
+
+    with get_conn() as conn:
+        like = f"%{query}%"
+        rows = conn.execute(
+            """
+            SELECT barcode, name, quantity, container_type, eligible
+            FROM products
+            WHERE name LIKE ? OR barcode LIKE ? OR container_type LIKE ?
+            ORDER BY verified DESC, updated_at DESC
+            LIMIT 8
+            """,
+            (like, like, like),
+        ).fetchall()
+        for r in rows:
+            seen_barcodes.add(r["barcode"])
+            results.append(
+                {
+                    "barcode": r["barcode"],
+                    "name": r["name"],
+                    "quantity": r["quantity"] or "",
+                    "container_type": r["container_type"] or "Unknown",
+                    "eligible": bool(r["eligible"]),
+                    "source": "local",
+                }
+            )
+
+    opts = load_options()
+    if opts.get("open_food_facts_lookup", True) and len(query) >= 3:
+        url = "https://world.openfoodfacts.org/cgi/search.pl"
+        headers = {"User-Agent": "CDSScannerHA/1.6.2 (homeassistant-local-app)"}
+        params = {
+            "search_terms": query,
+            "search_simple": 1,
+            "action": "process",
+            "json": 1,
+            "page_size": 6,
+            "fields": "code,product_name,brands,quantity",
+        }
+        try:
+            async with httpx.AsyncClient(timeout=2.5, headers=headers) as client:
+                resp = await client.get(url, params=params)
+                if resp.status_code == 200:
+                    products = (resp.json() or {}).get("products") or []
+                    for prod in products:
+                        code = "".join(ch for ch in str(prod.get("code") or "").strip() if ch.isalnum())
+                        if not code or code in seen_barcodes:
+                            continue
+                        name = (prod.get("product_name") or "").strip()
+                        brand = (prod.get("brands") or "").split(",")[0].strip()
+                        full_name = (
+                            f"{brand} {name}".strip()
+                            if brand and brand.lower() not in name.lower()
+                            else name
+                        )
+                        if not full_name:
+                            continue
+                        seen_barcodes.add(code)
+                        results.append(
+                            {
+                                "barcode": code,
+                                "name": full_name,
+                                "quantity": (prod.get("quantity") or "").strip(),
+                                "container_type": "Unknown",
+                                "eligible": False,
+                                "source": "off",
+                            }
+                        )
+                        if len(results) >= 12:
+                            break
+        except Exception:
+            pass
+
+    return results[:12]
 
 
 @app.post("/api/scan")
