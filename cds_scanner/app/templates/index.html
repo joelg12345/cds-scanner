@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CDS Scanner</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --danger: #ef4444;
+      --border: #334155;
+      --blue: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+      max-width: 920px;
+      margin-inline: auto;
+    }
+    h1 { margin: 0 0 12px; font-size: 1.4rem; display: flex; align-items: center; gap: 8px; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .type-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 600px) {
+      .type-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    .stat-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .stat-label { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-value { font-size: 1.5rem; font-weight: 700; margin-top: 4px; }
+    .type-card .stat-value { font-size: 1.2rem; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+    .tab-btn {
+      background: var(--card);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .tab-btn.active { background: var(--blue); color: #0f172a; border-color: var(--blue); }
+    .panel { display: none; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .panel.active { display: block; }
+    input[type="text"], select {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0b1220;
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+    #barcode-input, #search-input { width: 100%; padding: 12px 14px; font-size: 1rem; }
+    .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+    button {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.92rem;
+    }
+    .btn-primary { background: var(--accent); color: #052e16; }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-secondary { background: #334155; color: var(--text); }
+    #reader { margin-top: 12px; border-radius: 10px; overflow: hidden; }
+    .result-box {
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0b1220;
+      display: none;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    .badge-yes { background: rgba(34,197,94,0.2); color: #4ade80; }
+    .badge-no { background: rgba(239,68,68,0.2); color: #f87171; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <h1>CDS Scanner</h1>
+
+  <div class="stats">
+    <div class="stat-card">
+      <div class="stat-label">Eligible Bag</div>
+      <div class="stat-value" id="stat-eligible">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Bag Refund</div>
+      <div class="stat-value" id="stat-refund">$0.00</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Ineligible</div>
+      <div class="stat-value" id="stat-ineligible">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Lifetime Cashed</div>
+      <div class="stat-value" id="stat-lifetime">$0.00</div>
+    </div>
+  </div>
+
+  <div class="type-grid">
+    <div class="stat-card type-card">
+      <div class="stat-label">Cans</div>
+      <div class="stat-value" id="type-can">0</div>
+    </div>
+    <div class="stat-card type-card">
+      <div class="stat-label">Plastic</div>
+      <div class="stat-value" id="type-plastic">0</div>
+    </div>
+    <div class="stat-card type-card">
+      <div class="stat-label">Glass</div>
+      <div class="stat-value" id="type-glass">0</div>
+    </div>
+    <div class="stat-card type-card">
+      <div class="stat-label">Cartons</div>
+      <div class="stat-value" id="type-carton">0</div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab-btn active" onclick="showTab('scan', this)">Scan</button>
+    <button class="tab-btn" onclick="showTab('library', this)">Library</button>
+    <button class="tab-btn" onclick="showTab('history', this)">History &amp; Cash Out</button>
+  </div>
+
+  <div id="tab-scan" class="panel active">
+    <form id="scan-form">
+      <input id="barcode-input" type="text" placeholder="Scan with USB/Bluetooth gun or type barcode + Enter..." autofocus autocomplete="off" />
+      <div class="row">
+        <button type="submit" class="btn-primary">Submit Scan</button>
+        <button type="button" class="btn-secondary" id="cam-toggle" onclick="toggleCamera()">Start Camera Scanner</button>
+      </div>
+    </form>
+
+    <div id="reader"></div>
+
+    <div id="last-result" class="result-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div>
+          <strong id="res-name"></strong>
+          <div class="muted" id="res-meta"></div>
+        </div>
+        <span id="res-badge" class="badge"></span>
+      </div>
+      <div class="row">
+        <select id="res-type" onchange="updateLastType(this.value)">
+          <option value="Unknown">Container Type...</option>
+          <option value="Can">Aluminium Can</option>
+          <option value="Plastic">Plastic Bottle (PET)</option>
+          <option value="Glass">Glass Bottle</option>
+          <option value="Carton">Liquid Paperboard / Carton</option>
+          <option value="Other">Other</option>
+        </select>
+        <button class="btn-primary" onclick="markLast(true)">Mark 10c Eligible</button>
+        <button class="btn-danger" onclick="markLast(false)">Mark Not Eligible</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-library" class="panel">
+    <input id="search-input" type="text" placeholder="Search saved barcodes, drink names, or types..." oninput="loadLibrary()" />
+    <table>
+      <thead>
+        <tr><th>Drink</th><th>Barcode</th><th>Type</th><th>Status</th><th>Action</th></tr>
+      </thead>
+      <tbody id="library-body"></tbody>
+    </table>
+  </div>
+
+  <div id="tab-history" class="panel">
+    <div class="row" style="margin-bottom:14px;">
+      <input id="cashout-note" type="text" placeholder="Optional note (e.g., TOMRA Doreen)" style="flex:1;" />
+      <button class="btn-primary" onclick="cashOut()">Cash Out Bag</button>
+    </div>
+    <h3>Recent Scans</h3>
+    <table>
+      <thead><tr><th>Drink</th><th>Type</th><th>Status</th><th>When</th><th></th></tr></thead>
+      <tbody id="history-body"></tbody>
+    </table>
+    <h3 style="margin-top:18px;">Cash Out Log</h3>
+    <table>
+      <thead><tr><th>Containers</th><th>Amount</th><th>Note</th><th>Date</th></tr></thead>
+      <tbody id="cashouts-body"></tbody>
+    </table>
+  </div>
+
+  <script>
+    let lastBarcode = null;
+    let html5Qr = null;
+    let camActive = false;
+    let lastScanTime = 0;
+
+    function updateStatsUI(s) {
+      document.getElementById("stat-eligible").textContent = s.eligible_count;
+      document.getElementById("stat-refund").textContent = `$${s.refund_aud.toFixed(2)}`;
+      document.getElementById("stat-ineligible").textContent = s.ineligible_count;
+      document.getElementById("stat-lifetime").textContent = `$${s.lifetime_refund_aud.toFixed(2)}`;
+
+      const tc = s.type_counts || {};
+      document.getElementById("type-can").textContent = tc.Can ?? 0;
+      document.getElementById("type-plastic").textContent = tc.Plastic ?? 0;
+      document.getElementById("type-glass").textContent = tc.Glass ?? 0;
+      document.getElementById("type-carton").textContent = tc.Carton ?? 0;
+    }
+
+    async function refreshStats() {
+      const res = await fetch("api/stats");
+      if (res.ok) updateStatsUI(await res.json());
+    }
+
+    function showTab(name, btn) {
+      document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.getElementById(`tab-${name}`).classList.add("active");
+      btn.classList.add("active");
+      if (name === "library") loadLibrary();
+      if (name === "history") loadHistory();
+      if (name === "scan") document.getElementById("barcode-input").focus();
+    }
+
+    async function submitBarcode(code) {
+      if (!code || !code.trim()) return;
+      const res = await fetch("api/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ barcode: code.trim() }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      lastBarcode = data.barcode;
+      updateStatsUI(data.stats);
+
+      const box = document.getElementById("last-result");
+      box.style.display = "block";
+      document.getElementById("res-name").textContent = data.name;
+      document.getElementById("res-meta").textContent = `${data.barcode}${data.quantity ? " • " + data.quantity : ""}${data.is_new ? " • New (verify below)" : ""}`;
+      document.getElementById("res-type").value = data.container_type || "Unknown";
+      const badge = document.getElementById("res-badge");
+      badge.textContent = data.eligible ? "10c Eligible" : "Not Eligible";
+      badge.className = "badge " + (data.eligible ? "badge-yes" : "badge-no");
+    }
+
+    document.getElementById("scan-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("barcode-input");
+      await submitBarcode(input.value);
+      input.value = "";
+      input.focus();
+    });
+
+    async function updateLastType(container_type) {
+      if (!lastBarcode) return;
+      const res = await fetch(`api/products/${encodeURIComponent(lastBarcode)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ container_type }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        updateStatsUI(data.stats);
+      }
+    }
+
+    async function markLast(eligible) {
+      if (!lastBarcode) return;
+      const res = await fetch(`api/products/${encodeURIComponent(lastBarcode)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eligible, verified: true }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      updateStatsUI(data.stats);
+      const badge = document.getElementById("res-badge");
+      badge.textContent = eligible ? "10c Eligible" : "Not Eligible";
+      badge.className = "badge " + (eligible ? "badge-yes" : "badge-no");
+    }
+
+    async function toggleCamera() {
+      const btn = document.getElementById("cam-toggle");
+      if (camActive && html5Qr) {
+        await html5Qr.stop();
+        html5Qr.clear();
+        camActive = false;
+        btn.textContent = "Start Camera Scanner";
+        return;
+      }
+      html5Qr = new Html5Qrcode("reader");
+      await html5Qr.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 260, height: 120 } },
+        async (decodedText) => {
+          const now = Date.now();
+          if (now - lastScanTime < 2000) return;
+          lastScanTime = now;
+          await submitBarcode(decodedText);
+        },
+        () => {}
+      );
+      camActive = true;
+      btn.textContent = "Stop Camera Scanner";
+    }
+
+    async function loadLibrary() {
+      const q = document.getElementById("search-input").value;
+      const res = await fetch(`api/products?q=${encodeURIComponent(q)}`);
+      if (!res.ok) return;
+      const items = await res.json();
+      const tbody = document.getElementById("library-body");
+      tbody.innerHTML = items.map(p => `
+        <tr>
+          <td>${p.name} <div class="muted">${p.quantity || ""}</div></td>
+          <td>${p.barcode}</td>
+          <td>
+            <select onchange="changeProductType('${p.barcode}', this.value)">
+              <option value="Unknown" ${(p.container_type || "Unknown") === "Unknown" ? "selected" : ""}>Unknown</option>
+              <option value="Can" ${p.container_type === "Can" ? "selected" : ""}>Can</option>
+              <option value="Plastic" ${p.container_type === "Plastic" ? "selected" : ""}>Plastic</option>
+              <option value="Glass" ${p.container_type === "Glass" ? "selected" : ""}>Glass</option>
+              <option value="Carton" ${p.container_type === "Carton" ? "selected" : ""}>Carton</option>
+              <option value="Other" ${p.container_type === "Other" ? "selected" : ""}>Other</option>
+            </select>
+          </td>
+          <td><span class="badge ${p.eligible ? "badge-yes" : "badge-no"}">${p.eligible ? "10c" : "NO"}</span></td>
+          <td><button class="btn-secondary" onclick="toggleProduct('${p.barcode}', ${!p.eligible})">${p.eligible ? "Set NO" : "Set 10c"}</button></td>
+        </tr>
+      `).join("");
+    }
+
+    async function changeProductType(barcode, container_type) {
+      const res = await fetch(`api/products/${encodeURIComponent(barcode)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ container_type }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        updateStatsUI(data.stats);
+      }
+    }
+
+    async function toggleProduct(barcode, eligible) {
+      const res = await fetch(`api/products/${encodeURIComponent(barcode)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eligible, verified: true }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        updateStatsUI(data.stats);
+        loadLibrary();
+      }
+    }
+
+    async function loadHistory() {
+      const res = await fetch("api/history");
+      if (!res.ok) return;
+      const data = await res.json();
+      document.getElementById("history-body").innerHTML = data.scans.map(s => `
+        <tr>
+          <td>${s.name} <div class="muted">${s.barcode}${s.cashed_out ? " • Cashed" : ""}</div></td>
+          <td class="muted">${s.container_type || "Unknown"}</td>
+          <td><span class="badge ${s.eligible ? "badge-yes" : "badge-no"}">${s.eligible ? "10c" : "NO"}</span></td>
+          <td class="muted">${new Date(s.scanned_at).toLocaleString()}</td>
+          <td><button class="btn-secondary" onclick="deleteScan(${s.id})">Undo</button></td>
+        </tr>
+      `).join("");
+      document.getElementById("cashouts-body").innerHTML = data.cashouts.map(c => `
+        <tr>
+          <td>${c.container_count}</td>
+          <td>$${c.amount_aud.toFixed(2)}</td>
+          <td>${c.note || "-"}</td>
+          <td class="muted">${new Date(c.cashed_out_at).toLocaleDateString()}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function deleteScan(id) {
+      const res = await fetch(`api/scans/${id}`, { method: "DELETE" });
+      if (res.ok) {
+        const data = await res.json();
+        updateStatsUI(data.stats);
+        loadHistory();
+      }
+    }
+
+    async function cashOut() {
+      const note = document.getElementById("cashout-note").value;
+      const res = await fetch("api/cashout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note }),
+      });
+      if (!res.ok) {
+        alert("No eligible containers in the current bag to cash out.");
+        return;
+      }
+      const data = await res.json();
+      document.getElementById("cashout-note").value = "";
+      updateStatsUI(data.stats);
+      loadHistory();
+    }
+
+    refreshStats();
+  </script>
+</body>
+</html>
