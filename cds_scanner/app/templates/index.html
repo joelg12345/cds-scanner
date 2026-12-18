@@ -222,7 +222,7 @@
       <form id="manual-form">
         <div class="grid-2">
           <div>
-            <label class="label">Drink Name (or scan barcode)</label>
+            <label class="label">Drink Name (or scan/paste barcode)</label>
             <div class="suggest-wrap">
               <input id="man-name" type="text" autocomplete="off" placeholder="e.g., Cola Zero 375mL or scan barcode..." required />
             </div>
@@ -542,7 +542,7 @@
       }
     });
 
-    // Suggestive dropdown on Manual Drink Entry + auto-scan if a barcode is entered
+    // Suggestive dropdown on Manual Drink Entry (Local + OFF) + burst-only auto-scan
     const manNameInput = document.getElementById("man-name");
     const manBarcodeInput = document.getElementById("man-barcode");
     const manTypeSelect = document.getElementById("man-type");
@@ -553,7 +553,8 @@
     manNameInput.parentElement.appendChild(suggestMenu);
 
     let suggestTimer = null;
-    const isBarcodeLike = (v) => /^[0-9]{6,14}$/.test(v.trim());
+    let manBurstStart = 0;
+    let manBurstLen = 0;
 
     function closeSuggestions() {
       suggestMenu.classList.remove("open");
@@ -561,18 +562,39 @@
     }
 
     async function fetchDrinkSuggestions(q) {
-      const res = await fetch(`api/products?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`api/suggest?q=${encodeURIComponent(q)}`);
       if (!res.ok) return [];
-      return (await res.json()).slice(0, 8);
+      return await res.json();
     }
 
-    manNameInput.addEventListener("input", () => {
+    manNameInput.addEventListener("paste", () => {
+      manBurstStart = Date.now();
+      manBurstLen = 99;
+    });
+
+    manNameInput.addEventListener("input", (e) => {
       const q = manNameInput.value.trim();
       clearTimeout(suggestTimer);
 
-      if (isBarcodeLike(q)) {
+      const now = Date.now();
+      if (e.inputType === "insertFromPaste") {
+        manBurstStart = now;
+        manBurstLen = q.length;
+      } else if (now - manBurstStart > 180) {
+        manBurstStart = now;
+        manBurstLen = 1;
+      } else {
+        manBurstLen += 1;
+      }
+
+      const isFastBarcodeBurst =
+        /^[0-9]{6,14}$/.test(q) &&
+        (e.inputType === "insertFromPaste" || (manBurstLen >= 6 && now - manBurstStart <= 140));
+
+      if (isFastBarcodeBurst) {
         closeSuggestions();
         manNameInput.value = "";
+        manBurstLen = 0;
         submitBarcode(q);
         return;
       }
@@ -588,24 +610,30 @@
           closeSuggestions();
           return;
         }
-        suggestMenu.innerHTML = matches.map((p, i) => `
-          <button type="button" class="suggest-item" data-idx="${i}">
-            <span><strong>${p.name}</strong><div class="muted">${p.barcode}${p.quantity ? " • " + p.quantity : ""}</div></span>
-            <span class="badge ${p.eligible ? "badge-ok" : "badge-no"}">${p.container_type || "Unknown"}</span>
-          </button>
-        `).join("");
+        suggestMenu.innerHTML = matches.map((p, i) => {
+          const tag = p.source === "off" ? "OFF" : (p.container_type || "Local");
+          const badgeClass = p.source === "off" ? "badge-no" : (p.eligible ? "badge-ok" : "badge-no");
+          return `
+            <button type="button" class="suggest-item" data-idx="${i}">
+              <span><strong>${p.name}</strong><div class="muted">${p.barcode}${p.quantity ? " • " + p.quantity : ""}</div></span>
+              <span class="badge ${badgeClass}">${tag}</span>
+            </button>
+          `;
+        }).join("");
         suggestMenu.querySelectorAll(".suggest-item").forEach((btn) => {
           btn.addEventListener("click", () => {
             const p = matches[Number(btn.dataset.idx)];
             manNameInput.value = p.name;
             manBarcodeInput.value = p.barcode;
-            manTypeSelect.value = p.container_type || "Unknown";
-            manEligibleCheck.checked = Boolean(p.eligible);
+            if (p.container_type && p.container_type !== "Unknown") {
+              manTypeSelect.value = p.container_type;
+            }
+            manEligibleCheck.checked = p.source === "local" ? Boolean(p.eligible) : true;
             closeSuggestions();
           });
         });
         suggestMenu.classList.add("open");
-      }, 150);
+      }, 220);
     });
 
     document.addEventListener("click", (e) => {
