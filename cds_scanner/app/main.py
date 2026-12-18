@@ -78,10 +78,16 @@ def init_db() -> None:
                 barcode TEXT NOT NULL,
                 eligible INTEGER NOT NULL,
                 cashed_out INTEGER NOT NULL DEFAULT 0,
+                cashout_id INTEGER,
                 scanned_at TEXT NOT NULL
             )
             """
         )
+        try:
+            conn.execute("ALTER TABLE scans ADD COLUMN cashout_id INTEGER")
+        except sqlite3.OperationalError:
+            pass
+
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS cashouts (
@@ -335,7 +341,7 @@ async def lookup_open_food_facts(barcode: str) -> tuple[str, str]:
     if not opts.get("open_food_facts_lookup", True):
         return "Unknown Drink", ""
     url = f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
-    headers = {"User-Agent": "CDSScannerHA/1.6 (homeassistant-local-app)"}
+    headers = {"User-Agent": "CDSScannerHA/1.6.1 (homeassistant-local-app)"}
     try:
         async with httpx.AsyncClient(timeout=5.0, headers=headers) as client:
             r = await client.get(url, params={"fields": "product_name,brands,quantity"})
@@ -433,7 +439,7 @@ async def api_scan(req: ScanRequest):
             )
 
         cur = conn.execute(
-            "INSERT INTO scans (barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, 0, ?)",
+            "INSERT INTO scans (barcode, eligible, cashed_out, cashout_id, scanned_at) VALUES (?, ?, 0, NULL, ?)",
             (code, int(eligible), ts),
         )
         scan_id = cur.lastrowid
@@ -446,6 +452,7 @@ async def api_scan(req: ScanRequest):
                 "barcode": code,
                 "eligible": int(eligible),
                 "cashed_out": 0,
+                "cashout_id": None,
                 "scanned_at": ts,
             },
         }
@@ -495,7 +502,7 @@ async def api_manual_drink(req: ManualDrinkRequest):
         scan_id = None
         if req.add_scan:
             cur = conn.execute(
-                "INSERT INTO scans (barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, 0, ?)",
+                "INSERT INTO scans (barcode, eligible, cashed_out, cashout_id, scanned_at) VALUES (?, ?, 0, NULL, ?)",
                 (code, elig, ts),
             )
             scan_id = cur.lastrowid
@@ -509,6 +516,7 @@ async def api_manual_drink(req: ManualDrinkRequest):
                     "barcode": code,
                     "eligible": elig,
                     "cashed_out": 0,
+                    "cashout_id": None,
                     "scanned_at": ts,
                 },
             }
@@ -569,7 +577,7 @@ async def api_bulk_import(req: BulkImportRequest):
 
             if req.add_scans:
                 conn.execute(
-                    "INSERT INTO scans (barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, 0, ?)",
+                    "INSERT INTO scans (barcode, eligible, cashed_out, cashout_id, scanned_at) VALUES (?, ?, 0, NULL, ?)",
                     (code, elig, ts),
                 )
                 scans_added += 1
@@ -592,8 +600,8 @@ def _apply_undo_entry(entry: dict, to_redo: List[dict]) -> None:
         elif action == "delete_scan":
             s = entry["scan"]
             conn.execute(
-                "INSERT OR REPLACE INTO scans (id, barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, ?, ?, ?)",
-                (s["id"], s["barcode"], s["eligible"], s["cashed_out"], s["scanned_at"]),
+                "INSERT OR REPLACE INTO scans (id, barcode, eligible, cashed_out, cashout_id, scanned_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (s["id"], s["barcode"], s["eligible"], s["cashed_out"], s.get("cashout_id"), s["scanned_at"]),
             )
             to_redo.append(entry)
         elif action == "cashout":
@@ -603,7 +611,7 @@ def _apply_undo_entry(entry: dict, to_redo: List[dict]) -> None:
             if scan_ids:
                 placeholders = ",".join("?" * len(scan_ids))
                 conn.execute(
-                    f"UPDATE scans SET cashed_out = 0 WHERE id IN ({placeholders})",
+                    f"UPDATE scans SET cashed_out = 0, cashout_id = NULL WHERE id IN ({placeholders})",
                     scan_ids,
                 )
             to_redo.append(entry)
@@ -615,8 +623,8 @@ def _apply_redo_entry(entry: dict, to_undo: List[dict]) -> None:
         if action == "add_scan":
             s = entry["scan"]
             conn.execute(
-                "INSERT OR REPLACE INTO scans (id, barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, ?, ?, ?)",
-                (s["id"], s["barcode"], s["eligible"], s["cashed_out"], s["scanned_at"]),
+                "INSERT OR REPLACE INTO scans (id, barcode, eligible, cashed_out, cashout_id, scanned_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (s["id"], s["barcode"], s["eligible"], s["cashed_out"], s.get("cashout_id"), s["scanned_at"]),
             )
             to_undo.append(entry)
         elif action == "delete_scan":
@@ -632,8 +640,8 @@ def _apply_redo_entry(entry: dict, to_undo: List[dict]) -> None:
             if scan_ids:
                 placeholders = ",".join("?" * len(scan_ids))
                 conn.execute(
-                    f"UPDATE scans SET cashed_out = 1 WHERE id IN ({placeholders})",
-                    scan_ids,
+                    f"UPDATE scans SET cashed_out = 1, cashout_id = ? WHERE id IN ({placeholders})",
+                    [c["id"], *scan_ids],
                 )
             to_undo.append(entry)
 
@@ -754,13 +762,13 @@ async def export_library_csv():
 async def export_history_csv():
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["scan_id", "barcode", "name", "container_type", "eligible", "cashed_out", "scanned_at"])
+    writer.writerow(["scan_id", "barcode", "name", "container_type", "eligible", "cashed_out", "cashout_id", "scanned_at"])
     with get_conn() as conn:
         rows = conn.execute(
             """
             SELECT s.id, s.barcode, COALESCE(p.name, 'Unknown Drink') AS name,
                    COALESCE(p.container_type, 'Unknown') AS container_type,
-                   s.eligible, s.cashed_out, s.scanned_at
+                   s.eligible, s.cashed_out, s.cashout_id, s.scanned_at
             FROM scans s
             LEFT JOIN products p ON p.barcode = s.barcode
             ORDER BY s.id DESC
@@ -771,6 +779,7 @@ async def export_history_csv():
                 r["id"], r["barcode"], r["name"], r["container_type"],
                 "yes" if r["eligible"] else "no",
                 "yes" if r["cashed_out"] else "no",
+                r["cashout_id"] or "",
                 r["scanned_at"],
             ])
     buf.seek(0)
@@ -782,19 +791,33 @@ async def export_history_csv():
 
 
 @app.get("/api/history")
-async def api_history():
+async def api_history(filter: str = "all"):
     with get_conn() as conn:
-        scans = conn.execute(
-            """
-            SELECT s.id, s.barcode, s.eligible, s.cashed_out, s.scanned_at,
-                   COALESCE(p.name, 'Unknown Drink') AS name,
-                   COALESCE(p.quantity, '') AS quantity,
-                   COALESCE(p.container_type, 'Unknown') AS container_type
-            FROM scans s
-            LEFT JOIN products p ON p.barcode = s.barcode
-            ORDER BY s.id DESC LIMIT 80
-            """
-        ).fetchall()
+        if filter == "uncashed":
+            scans = conn.execute(
+                """
+                SELECT s.id, s.barcode, s.eligible, s.cashed_out, s.cashout_id, s.scanned_at,
+                       COALESCE(p.name, 'Unknown Drink') AS name,
+                       COALESCE(p.quantity, '') AS quantity,
+                       COALESCE(p.container_type, 'Unknown') AS container_type
+                FROM scans s
+                LEFT JOIN products p ON p.barcode = s.barcode
+                WHERE s.cashed_out = 0
+                ORDER BY s.id DESC LIMIT 100
+                """
+            ).fetchall()
+        else:
+            scans = conn.execute(
+                """
+                SELECT s.id, s.barcode, s.eligible, s.cashed_out, s.cashout_id, s.scanned_at,
+                       COALESCE(p.name, 'Unknown Drink') AS name,
+                       COALESCE(p.quantity, '') AS quantity,
+                       COALESCE(p.container_type, 'Unknown') AS container_type
+                FROM scans s
+                LEFT JOIN products p ON p.barcode = s.barcode
+                ORDER BY s.id DESC LIMIT 100
+                """
+            ).fetchall()
         cashouts = conn.execute(
             "SELECT * FROM cashouts ORDER BY id DESC LIMIT 50"
         ).fetchall()
@@ -837,7 +860,10 @@ async def api_cashout(body: CashoutRequest):
             (count, amount, note, ts),
         )
         cashout_id = cur.lastrowid
-        conn.execute("UPDATE scans SET cashed_out = 1 WHERE cashed_out = 0")
+        conn.execute(
+            "UPDATE scans SET cashed_out = 1, cashout_id = ? WHERE cashed_out = 0",
+            (cashout_id,),
+        )
 
     UNDO_STACK.append(
         {
@@ -854,13 +880,14 @@ async def api_cashout(body: CashoutRequest):
     )
     REDO_STACK.clear()
 
-    await sync_ha_sensors("cashout", {"count": count, "amount_aud": amount})
-    return {"ok": True, "count": count, "amount_aud": amount, "stats": compute_stats()}
+    await sync_ha_sensors("cashout", {"count": count, "amount_aud": amount, "cashout_id": cashout_id})
+    return {"ok": True, "cashout_id": cashout_id, "count": count, "amount_aud": amount, "stats": compute_stats()}
 
 
 @app.delete("/api/cashouts")
 async def api_clear_cashouts():
     with get_conn() as conn:
         conn.execute("DELETE FROM cashouts")
+        conn.execute("UPDATE scans SET cashout_id = NULL")
     await sync_ha_sensors("cashouts_cleared")
     return {"ok": True, "stats": compute_stats()}
