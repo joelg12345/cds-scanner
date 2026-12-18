@@ -1,0 +1,26 @@
+# Changelog
+
+## 1.6.1
+- Added `CHANGELOG.md` for Home Assistant update notes.
+- Added `cashout_id` column on `scans` (with automatic migration) to link cashed-out scans to their payout batch.
+- Added `Uncashed` / `All` filter toggle in the **History** tab.
+- Clarified **Clear Cash Out Log** to reset payout receipts without deleting scan history.
+
+## 1.6.0
+- Added live multi-device sync via Server-Sent Events (`/api/events`).
+- Added iPad/tablet and desktop webcam camera support with automatic fallback and camera picker.
+- Added Torch / Flashlight toggle for supported mobile devices.
+
+## 1.5.0
+- Added inline drink name and size editing in the Library tab.
+- Added full Undo/Redo support for Cash Out Bag.
+- Improved Symbol/Zebra USB HID scanner auto-capture and auto-lookup.
+- Added battery-friendly Auto-Pause Camera mode and iOS visual flash fallback.
+
+## 1.4.0
+- Redesigned responsive UI for desktop, tablet, and phone.
+- Added CSV export for Library and History, Library item removal, and optional audio/vibration feedback.
+
+## 1.3.0
+- Added Manual Drink Entry, Bulk Import, Undo/Redo stack, and Clear Cash Out Log.
+- Switched camera scanner to ZXing omnidirectional multi-format decoding.
