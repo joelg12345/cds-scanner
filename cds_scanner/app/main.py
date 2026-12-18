@@ -3,7 +3,7 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -22,6 +22,10 @@ BASE_DIR = Path(__file__).parent
 TEMPLATE_PATH = BASE_DIR / "templates" / "index.html"
 
 CONTAINER_TYPES = ["Can", "Plastic", "Glass", "Carton", "Other", "Unknown"]
+
+# Undo/redo stack for scan mutations (stores deleted/undone scan rows)
+UNDO_STACK: List[dict] = []
+REDO_STACK: List[dict] = []
 
 
 def load_options() -> dict:
@@ -96,6 +100,23 @@ class ScanRequest(BaseModel):
     barcode: str
 
 
+class ManualDrinkRequest(BaseModel):
+    name: str
+    container_type: str = "Unknown"
+    barcode: str
+    scanned_at: Optional[str] = None
+    quantity: Optional[str] = ""
+    eligible: bool = True
+    add_scan: bool = True
+
+
+class BulkImportRequest(BaseModel):
+    lines: str
+    default_type: str = "Unknown"
+    default_eligible: bool = True
+    add_scans: bool = False
+
+
 class ProductUpdate(BaseModel):
     name: Optional[str] = None
     quantity: Optional[str] = None
@@ -111,6 +132,29 @@ class CashoutRequest(BaseModel):
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def normalize_type(ctype: Optional[str]) -> str:
+    if not ctype:
+        return "Unknown"
+    cleaned = ctype.strip().capitalize()
+    mapping = {
+        "Can": "Can",
+        "Cans": "Can",
+        "Aluminium": "Can",
+        "Aluminum": "Can",
+        "Plastic": "Plastic",
+        "Pet": "Plastic",
+        "Glass": "Glass",
+        "Carton": "Carton",
+        "Cartons": "Carton",
+        "Liquid paperboard": "Carton",
+        "Other": "Other",
+        "Unknown": "Unknown",
+    }
+    if ctype in CONTAINER_TYPES:
+        return ctype
+    return mapping.get(cleaned, "Other")
 
 
 def compute_stats() -> dict:
@@ -148,12 +192,7 @@ def compute_stats() -> dict:
             """
         ).fetchall()
 
-    type_counts = {
-        "Can": 0,
-        "Plastic": 0,
-        "Glass": 0,
-        "Carton": 0,
-    }
+    type_counts = {"Can": 0, "Plastic": 0, "Glass": 0, "Carton": 0}
     for r in type_rows:
         if r["ctype"] in type_counts:
             type_counts[r["ctype"]] = r["cnt"]
@@ -168,6 +207,8 @@ def compute_stats() -> dict:
         "refund_cents": opts["refund_cents"],
         "type_counts": type_counts,
         "last_scan": last_scan,
+        "can_undo": len(UNDO_STACK) > 0,
+        "can_redo": len(REDO_STACK) > 0,
     }
 
 
@@ -273,7 +314,7 @@ async def lookup_open_food_facts(barcode: str) -> tuple[str, str]:
     if not opts.get("open_food_facts_lookup", True):
         return "Unknown Drink", ""
     url = f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
-    headers = {"User-Agent": "CDSScannerHA/1.2 (homeassistant-local-app)"}
+    headers = {"User-Agent": "CDSScannerHA/1.3 (homeassistant-local-app)"}
     try:
         async with httpx.AsyncClient(timeout=5.0, headers=headers) as client:
             r = await client.get(url, params={"fields": "product_name,brands,quantity"})
@@ -338,10 +379,25 @@ async def api_scan(req: ScanRequest):
                 (code, name, qty, ts),
             )
 
-        conn.execute(
+        cur = conn.execute(
             "INSERT INTO scans (barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, 0, ?)",
             (code, int(eligible), ts),
         )
+        scan_id = cur.lastrowid
+
+    UNDO_STACK.append(
+        {
+            "action": "add_scan",
+            "scan": {
+                "id": scan_id,
+                "barcode": code,
+                "eligible": int(eligible),
+                "cashed_out": 0,
+                "scanned_at": ts,
+            },
+        }
+    )
+    REDO_STACK.clear()
 
     await sync_ha_sensors()
     return {
@@ -354,6 +410,162 @@ async def api_scan(req: ScanRequest):
         "is_new": is_new,
         "stats": compute_stats(),
     }
+
+
+@app.post("/api/manual-drink")
+async def api_manual_drink(req: ManualDrinkRequest):
+    code = "".join(ch for ch in req.barcode.strip() if ch.isalnum() or ch in "-_")
+    name = req.name.strip()
+    if not code or not name:
+        raise HTTPException(status_code=400, detail="Barcode and drink name are required")
+
+    ctype = normalize_type(req.container_type)
+    ts = (req.scanned_at or "").strip() or now_iso()
+    elig = int(bool(req.eligible))
+
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO products (barcode, name, quantity, container_type, eligible, verified, notes, updated_at)
+            VALUES (?, ?, ?, ?, ?, 1, 'Manual entry', ?)
+            ON CONFLICT(barcode) DO UPDATE SET
+                name = excluded.name,
+                quantity = COALESCE(NULLIF(excluded.quantity, ''), products.quantity),
+                container_type = excluded.container_type,
+                eligible = excluded.eligible,
+                verified = 1,
+                updated_at = excluded.updated_at
+            """,
+            (code, name, (req.quantity or "").strip(), ctype, elig, now_iso()),
+        )
+        scan_id = None
+        if req.add_scan:
+            cur = conn.execute(
+                "INSERT INTO scans (barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, 0, ?)",
+                (code, elig, ts),
+            )
+            scan_id = cur.lastrowid
+
+    if scan_id is not None:
+        UNDO_STACK.append(
+            {
+                "action": "add_scan",
+                "scan": {
+                    "id": scan_id,
+                    "barcode": code,
+                    "eligible": elig,
+                    "cashed_out": 0,
+                    "scanned_at": ts,
+                },
+            }
+        )
+        REDO_STACK.clear()
+
+    await sync_ha_sensors()
+    return {
+        "ok": True,
+        "barcode": code,
+        "name": name,
+        "container_type": ctype,
+        "eligible": bool(elig),
+        "added_scan": bool(req.add_scan),
+        "stats": compute_stats(),
+    }
+
+
+@app.post("/api/bulk-import")
+async def api_bulk_import(req: BulkImportRequest):
+    default_type = normalize_type(req.default_type)
+    default_elig = int(bool(req.default_eligible))
+    imported = 0
+    scans_added = 0
+    ts = now_iso()
+
+    with get_conn() as conn:
+        for raw_line in req.lines.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = [p.strip() for p in line.split(",")]
+            code = "".join(ch for ch in parts[0] if ch.isalnum() or ch in "-_")
+            if not code:
+                continue
+            name = parts[1] if len(parts) > 1 and parts[1] else f"Drink {code}"
+            ctype = normalize_type(parts[2]) if len(parts) > 2 and parts[2] else default_type
+            elig = default_elig
+            if len(parts) > 3 and parts[3]:
+                elig = 1 if parts[3].lower() in ("1", "true", "yes", "eligible", "10c") else 0
+            qty = parts[4] if len(parts) > 4 else ""
+
+            conn.execute(
+                """
+                INSERT INTO products (barcode, name, quantity, container_type, eligible, verified, notes, updated_at)
+                VALUES (?, ?, ?, ?, ?, 1, 'Bulk import', ?)
+                ON CONFLICT(barcode) DO UPDATE SET
+                    name = excluded.name,
+                    container_type = excluded.container_type,
+                    eligible = excluded.eligible,
+                    verified = 1,
+                    updated_at = excluded.updated_at
+                """,
+                (code, name, qty, ctype, elig, ts),
+            )
+            imported += 1
+
+            if req.add_scans:
+                conn.execute(
+                    "INSERT INTO scans (barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, 0, ?)",
+                    (code, elig, ts),
+                )
+                scans_added += 1
+
+    await sync_ha_sensors()
+    return {
+        "ok": True,
+        "imported": imported,
+        "scans_added": scans_added,
+        "stats": compute_stats(),
+    }
+
+
+@app.post("/api/undo")
+async def api_undo():
+    if not UNDO_STACK:
+        raise HTTPException(status_code=400, detail="Nothing to undo")
+    entry = UNDO_STACK.pop()
+    with get_conn() as conn:
+        if entry["action"] == "add_scan":
+            conn.execute("DELETE FROM scans WHERE id = ?", (entry["scan"]["id"],))
+            REDO_STACK.append(entry)
+        elif entry["action"] == "delete_scan":
+            s = entry["scan"]
+            conn.execute(
+                "INSERT OR REPLACE INTO scans (id, barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, ?, ?, ?)",
+                (s["id"], s["barcode"], s["eligible"], s["cashed_out"], s["scanned_at"]),
+            )
+            REDO_STACK.append(entry)
+    await sync_ha_sensors()
+    return {"ok": True, "stats": compute_stats()}
+
+
+@app.post("/api/redo")
+async def api_redo():
+    if not REDO_STACK:
+        raise HTTPException(status_code=400, detail="Nothing to redo")
+    entry = REDO_STACK.pop()
+    with get_conn() as conn:
+        if entry["action"] == "add_scan":
+            s = entry["scan"]
+            conn.execute(
+                "INSERT OR REPLACE INTO scans (id, barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, ?, ?, ?)",
+                (s["id"], s["barcode"], s["eligible"], s["cashed_out"], s["scanned_at"]),
+            )
+            UNDO_STACK.append(entry)
+        elif entry["action"] == "delete_scan":
+            conn.execute("DELETE FROM scans WHERE id = ?", (entry["scan"]["id"],))
+            UNDO_STACK.append(entry)
+    await sync_ha_sensors()
+    return {"ok": True, "stats": compute_stats()}
 
 
 @app.get("/api/products")
@@ -385,10 +597,11 @@ async def api_update_product(barcode: str, body: ProductUpdate):
 
         new_name = body.name if body.name is not None else row["name"]
         new_qty = body.quantity if body.quantity is not None else row["quantity"]
-        if body.container_type is not None:
-            new_type = body.container_type if body.container_type in CONTAINER_TYPES else "Other"
-        else:
-            new_type = row["container_type"] or "Unknown"
+        new_type = (
+            normalize_type(body.container_type)
+            if body.container_type is not None
+            else (row["container_type"] or "Unknown")
+        )
         new_eligible = int(body.eligible) if body.eligible is not None else row["eligible"]
         new_verified = (
             int(body.verified)
@@ -430,7 +643,7 @@ async def api_history():
             """
         ).fetchall()
         cashouts = conn.execute(
-            "SELECT * FROM cashouts ORDER BY id DESC LIMIT 20"
+            "SELECT * FROM cashouts ORDER BY id DESC LIMIT 50"
         ).fetchall()
     return {
         "scans": [dict(r) for r in scans],
@@ -441,6 +654,10 @@ async def api_history():
 @app.delete("/api/scans/{scan_id}")
 async def api_delete_scan(scan_id: int):
     with get_conn() as conn:
+        row = conn.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone()
+        if row:
+            UNDO_STACK.append({"action": "delete_scan", "scan": dict(row)})
+            REDO_STACK.clear()
         conn.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
     await sync_ha_sensors()
     return {"ok": True, "stats": compute_stats()}
@@ -465,3 +682,11 @@ async def api_cashout(body: CashoutRequest):
 
     await sync_ha_sensors()
     return {"ok": True, "count": count, "amount_aud": amount, "stats": compute_stats()}
+
+
+@app.delete("/api/cashouts")
+async def api_clear_cashouts():
+    with get_conn() as conn:
+        conn.execute("DELETE FROM cashouts")
+    await sync_ha_sensors()
+    return {"ok": True, "stats": compute_stats()}
