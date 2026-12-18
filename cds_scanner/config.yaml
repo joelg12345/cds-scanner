@@ -1,5 +1,5 @@
 name: "CDS Scanner"
-version: "1.6.2"
+version: "1.6.3"
 slug: "cds_scanner"
 description: "10c Container Deposit Scheme barcode scanner, local library, container-type sensors, live multi-device sync, and Home Assistant integration."
 arch:
