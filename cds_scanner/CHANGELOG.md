@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.3
+- Added `/api/suggest` to combine local SQLite drink matches and Open Food Facts search results in the Manual Drink Entry dropdown.
+- Fixed slow manual digit typing in Drink Name from triggering automatic barcode scans (only fast scanner bursts or pastes auto-scan).
+
 ## 1.6.2
 - Added suggestive drink dropdown in Manual Drink Entry using `/api/products` search.
 - Kept automatic barcode scanning when a barcode is entered into the drink name field.
