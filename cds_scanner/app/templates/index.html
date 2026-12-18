@@ -75,6 +75,21 @@
     .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     @media (max-width: 680px) { .grid-2 { grid-template-columns: 1fr; } }
 
+    .suggest-wrap { position: relative; }
+    .suggest-menu {
+      position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 60;
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px;
+      max-height: 240px; overflow-y: auto; display: none; box-shadow: 0 14px 30px rgba(0,0,0,0.45);
+    }
+    .suggest-menu.open { display: block; }
+    .suggest-item {
+      width: 100%; text-align: left; background: transparent; border: none;
+      border-bottom: 1px solid var(--border); padding: 10px 12px; display: flex;
+      justify-content: space-between; align-items: center; gap: 10px; cursor: pointer;
+    }
+    .suggest-item:last-child { border-bottom: none; }
+    .suggest-item:hover { background: rgba(56, 189, 248, 0.12); }
+
     button { padding: 10px 14px; border-radius: 11px; border: 1px solid transparent; font-weight: 600; font-size: 0.88rem; cursor: pointer; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary { background: var(--accent); color: #052e16; }
@@ -206,7 +221,12 @@
       <h3 style="margin:0 0 12px;">Manual Drink Entry</h3>
       <form id="manual-form">
         <div class="grid-2">
-          <div><label class="label">Drink Name</label><input id="man-name" type="text" placeholder="e.g., Cola Zero 375mL" required /></div>
+          <div>
+            <label class="label">Drink Name (or scan barcode)</label>
+            <div class="suggest-wrap">
+              <input id="man-name" type="text" autocomplete="off" placeholder="e.g., Cola Zero 375mL or scan barcode..." required />
+            </div>
+          </div>
           <div><label class="label">Barcode</label><input id="man-barcode" type="text" placeholder="e.g., 9300675024235" required /></div>
           <div>
             <label class="label">Container Type</label>
@@ -522,6 +542,78 @@
       }
     });
 
+    // Suggestive dropdown on Manual Drink Entry + auto-scan if a barcode is entered
+    const manNameInput = document.getElementById("man-name");
+    const manBarcodeInput = document.getElementById("man-barcode");
+    const manTypeSelect = document.getElementById("man-type");
+    const manEligibleCheck = document.getElementById("man-eligible");
+
+    const suggestMenu = document.createElement("div");
+    suggestMenu.className = "suggest-menu";
+    manNameInput.parentElement.appendChild(suggestMenu);
+
+    let suggestTimer = null;
+    const isBarcodeLike = (v) => /^[0-9]{6,14}$/.test(v.trim());
+
+    function closeSuggestions() {
+      suggestMenu.classList.remove("open");
+      suggestMenu.innerHTML = "";
+    }
+
+    async function fetchDrinkSuggestions(q) {
+      const res = await fetch(`api/products?q=${encodeURIComponent(q)}`);
+      if (!res.ok) return [];
+      return (await res.json()).slice(0, 8);
+    }
+
+    manNameInput.addEventListener("input", () => {
+      const q = manNameInput.value.trim();
+      clearTimeout(suggestTimer);
+
+      if (isBarcodeLike(q)) {
+        closeSuggestions();
+        manNameInput.value = "";
+        submitBarcode(q);
+        return;
+      }
+
+      if (q.length < 2) {
+        closeSuggestions();
+        return;
+      }
+
+      suggestTimer = setTimeout(async () => {
+        const matches = await fetchDrinkSuggestions(q);
+        if (!matches.length) {
+          closeSuggestions();
+          return;
+        }
+        suggestMenu.innerHTML = matches.map((p, i) => `
+          <button type="button" class="suggest-item" data-idx="${i}">
+            <span><strong>${p.name}</strong><div class="muted">${p.barcode}${p.quantity ? " • " + p.quantity : ""}</div></span>
+            <span class="badge ${p.eligible ? "badge-ok" : "badge-no"}">${p.container_type || "Unknown"}</span>
+          </button>
+        `).join("");
+        suggestMenu.querySelectorAll(".suggest-item").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const p = matches[Number(btn.dataset.idx)];
+            manNameInput.value = p.name;
+            manBarcodeInput.value = p.barcode;
+            manTypeSelect.value = p.container_type || "Unknown";
+            manEligibleCheck.checked = Boolean(p.eligible);
+            closeSuggestions();
+          });
+        });
+        suggestMenu.classList.add("open");
+      }, 150);
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!suggestMenu.contains(e.target) && e.target !== manNameInput) {
+        closeSuggestions();
+      }
+    });
+
     async function populateCameraList() {
       try {
         if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
@@ -697,6 +789,7 @@
 
     document.getElementById("manual-form").addEventListener("submit", async (e) => {
       e.preventDefault();
+      closeSuggestions();
       const whenVal = document.getElementById("man-when").value;
       const res = await fetch("api/manual-drink", {
         method: "POST",
