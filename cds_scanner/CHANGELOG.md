@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.2
+- Added suggestive drink dropdown in Manual Drink Entry using `/api/products` search.
+- Kept automatic barcode scanning when a barcode is entered into the drink name field.
+
 ## 1.6.1
 - Added `CHANGELOG.md` for Home Assistant update notes.
 - Added `cashout_id` column on `scans` (with automatic migration) to link cashed-out scans to their payout batch.
