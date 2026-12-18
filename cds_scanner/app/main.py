@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import io
 import json
@@ -8,7 +9,7 @@ from pathlib import Path
 from typing import List, Optional
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -27,6 +28,7 @@ CONTAINER_TYPES = ["Can", "Plastic", "Glass", "Carton", "Other", "Unknown"]
 
 UNDO_STACK: List[dict] = []
 REDO_STACK: List[dict] = []
+SSE_SUBSCRIBERS: List[asyncio.Queue] = []
 
 
 def load_options() -> dict:
@@ -213,6 +215,19 @@ def compute_stats() -> dict:
     }
 
 
+async def broadcast_event(event_type: str, payload: dict) -> None:
+    message = json.dumps({"type": event_type, "payload": payload})
+    stale: List[asyncio.Queue] = []
+    for q in list(SSE_SUBSCRIBERS):
+        try:
+            q.put_nowait(message)
+        except Exception:
+            stale.append(q)
+    for q in stale:
+        if q in SSE_SUBSCRIBERS:
+            SSE_SUBSCRIBERS.remove(q)
+
+
 async def push_ha_state(entity_id: str, state, attributes: dict) -> None:
     if not SUPERVISOR_TOKEN:
         return
@@ -232,7 +247,7 @@ async def push_ha_state(entity_id: str, state, attributes: dict) -> None:
         pass
 
 
-async def sync_ha_sensors() -> None:
+async def sync_ha_sensors(event_type: str = "stats", extra: Optional[dict] = None) -> None:
     stats = compute_stats()
     last_label = "None"
     last_attrs = {"friendly_name": "CDS Last Scan", "icon": "mdi:barcode-scan"}
@@ -309,13 +324,18 @@ async def sync_ha_sensors() -> None:
             },
         )
 
+    event_payload = {"stats": stats}
+    if extra:
+        event_payload.update(extra)
+    await broadcast_event(event_type, event_payload)
+
 
 async def lookup_open_food_facts(barcode: str) -> tuple[str, str]:
     opts = load_options()
     if not opts.get("open_food_facts_lookup", True):
         return "Unknown Drink", ""
     url = f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
-    headers = {"User-Agent": "CDSScannerHA/1.5 (homeassistant-local-app)"}
+    headers = {"User-Agent": "CDSScannerHA/1.6 (homeassistant-local-app)"}
     try:
         async with httpx.AsyncClient(timeout=5.0, headers=headers) as client:
             r = await client.get(url, params={"fields": "product_name,brands,quantity"})
@@ -337,12 +357,44 @@ async def lookup_open_food_facts(barcode: str) -> tuple[str, str]:
 
 @app.on_event("startup")
 async def on_startup() -> None:
-    await sync_ha_sensors()
+    await sync_ha_sensors("startup")
 
 
 @app.get("/", response_class=HTMLResponse)
 async def index() -> HTMLResponse:
     return HTMLResponse(TEMPLATE_PATH.read_text(encoding="utf-8"))
+
+
+@app.get("/api/events")
+async def api_events(request: Request):
+    queue: asyncio.Queue = asyncio.Queue(maxsize=32)
+    SSE_SUBSCRIBERS.append(queue)
+
+    async def event_generator():
+        try:
+            initial = json.dumps({"type": "stats", "payload": {"stats": compute_stats()}})
+            yield f"data: {initial}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    msg = await asyncio.wait_for(queue.get(), timeout=20.0)
+                    yield f"data: {msg}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            if queue in SSE_SUBSCRIBERS:
+                SSE_SUBSCRIBERS.remove(queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/api/stats")
@@ -400,8 +452,7 @@ async def api_scan(req: ScanRequest):
     )
     REDO_STACK.clear()
 
-    await sync_ha_sensors()
-    return {
+    result = {
         "barcode": code,
         "name": name,
         "quantity": qty,
@@ -409,8 +460,10 @@ async def api_scan(req: ScanRequest):
         "eligible": eligible,
         "verified": verified,
         "is_new": is_new,
-        "stats": compute_stats(),
     }
+    await sync_ha_sensors("scan", {"scan": result})
+    result["stats"] = compute_stats()
+    return result
 
 
 @app.post("/api/manual-drink")
@@ -462,16 +515,17 @@ async def api_manual_drink(req: ManualDrinkRequest):
         )
         REDO_STACK.clear()
 
-    await sync_ha_sensors()
-    return {
+    result = {
         "ok": True,
         "barcode": code,
         "name": name,
         "container_type": ctype,
         "eligible": bool(elig),
         "added_scan": bool(req.add_scan),
-        "stats": compute_stats(),
     }
+    await sync_ha_sensors("manual_drink", {"scan": result})
+    result["stats"] = compute_stats()
+    return result
 
 
 @app.post("/api/bulk-import")
@@ -520,7 +574,7 @@ async def api_bulk_import(req: BulkImportRequest):
                 )
                 scans_added += 1
 
-    await sync_ha_sensors()
+    await sync_ha_sensors("bulk_import", {"imported": imported, "scans_added": scans_added})
     return {
         "ok": True,
         "imported": imported,
@@ -590,7 +644,7 @@ async def api_undo():
         raise HTTPException(status_code=400, detail="Nothing to undo")
     entry = UNDO_STACK.pop()
     _apply_undo_entry(entry, REDO_STACK)
-    await sync_ha_sensors()
+    await sync_ha_sensors("undo", {"action": entry["action"]})
     return {"ok": True, "action": entry["action"], "stats": compute_stats()}
 
 
@@ -600,7 +654,7 @@ async def api_redo():
         raise HTTPException(status_code=400, detail="Nothing to redo")
     entry = REDO_STACK.pop()
     _apply_redo_entry(entry, UNDO_STACK)
-    await sync_ha_sensors()
+    await sync_ha_sensors("redo", {"action": entry["action"]})
     return {"ok": True, "action": entry["action"], "stats": compute_stats()}
 
 
@@ -660,7 +714,7 @@ async def api_update_product(barcode: str, body: ProductUpdate):
                 (new_eligible, barcode),
             )
 
-    await sync_ha_sensors()
+    await sync_ha_sensors("product_updated", {"barcode": barcode, "name": new_name})
     return {"ok": True, "name": new_name, "container_type": new_type, "stats": compute_stats()}
 
 
@@ -670,7 +724,7 @@ async def api_delete_product(barcode: str):
         cur = conn.execute("DELETE FROM products WHERE barcode = ?", (barcode,))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Product not found")
-    await sync_ha_sensors()
+    await sync_ha_sensors("product_deleted", {"barcode": barcode})
     return {"ok": True, "stats": compute_stats()}
 
 
@@ -758,7 +812,7 @@ async def api_delete_scan(scan_id: int):
             UNDO_STACK.append({"action": "delete_scan", "scan": dict(row)})
             REDO_STACK.clear()
         conn.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
-    await sync_ha_sensors()
+    await sync_ha_sensors("scan_deleted", {"scan_id": scan_id})
     return {"ok": True, "stats": compute_stats()}
 
 
@@ -800,7 +854,7 @@ async def api_cashout(body: CashoutRequest):
     )
     REDO_STACK.clear()
 
-    await sync_ha_sensors()
+    await sync_ha_sensors("cashout", {"count": count, "amount_aud": amount})
     return {"ok": True, "count": count, "amount_aud": amount, "stats": compute_stats()}
 
 
@@ -808,5 +862,5 @@ async def api_cashout(body: CashoutRequest):
 async def api_clear_cashouts():
     with get_conn() as conn:
         conn.execute("DELETE FROM cashouts")
-    await sync_ha_sensors()
+    await sync_ha_sensors("cashouts_cleared")
     return {"ok": True, "stats": compute_stats()}
