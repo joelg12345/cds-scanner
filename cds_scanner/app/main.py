@@ -315,7 +315,7 @@ async def lookup_open_food_facts(barcode: str) -> tuple[str, str]:
     if not opts.get("open_food_facts_lookup", True):
         return "Unknown Drink", ""
     url = f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
-    headers = {"User-Agent": "CDSScannerHA/1.4 (homeassistant-local-app)"}
+    headers = {"User-Agent": "CDSScannerHA/1.5 (homeassistant-local-app)"}
     try:
         async with httpx.AsyncClient(timeout=5.0, headers=headers) as client:
             r = await client.get(url, params={"fields": "product_name,brands,quantity"})
@@ -529,24 +529,69 @@ async def api_bulk_import(req: BulkImportRequest):
     }
 
 
-@app.post("/api/undo")
-async def api_undo():
-    if not UNDO_STACK:
-        raise HTTPException(status_code=400, detail="Nothing to undo")
-    entry = UNDO_STACK.pop()
+def _apply_undo_entry(entry: dict, to_redo: List[dict]) -> None:
+    action = entry["action"]
     with get_conn() as conn:
-        if entry["action"] == "add_scan":
+        if action == "add_scan":
             conn.execute("DELETE FROM scans WHERE id = ?", (entry["scan"]["id"],))
-            REDO_STACK.append(entry)
-        elif entry["action"] == "delete_scan":
+            to_redo.append(entry)
+        elif action == "delete_scan":
             s = entry["scan"]
             conn.execute(
                 "INSERT OR REPLACE INTO scans (id, barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, ?, ?, ?)",
                 (s["id"], s["barcode"], s["eligible"], s["cashed_out"], s["scanned_at"]),
             )
-            REDO_STACK.append(entry)
+            to_redo.append(entry)
+        elif action == "cashout":
+            cashout_id = entry["cashout"]["id"]
+            scan_ids = entry["scan_ids"]
+            conn.execute("DELETE FROM cashouts WHERE id = ?", (cashout_id,))
+            if scan_ids:
+                placeholders = ",".join("?" * len(scan_ids))
+                conn.execute(
+                    f"UPDATE scans SET cashed_out = 0 WHERE id IN ({placeholders})",
+                    scan_ids,
+                )
+            to_redo.append(entry)
+
+
+def _apply_redo_entry(entry: dict, to_undo: List[dict]) -> None:
+    action = entry["action"]
+    with get_conn() as conn:
+        if action == "add_scan":
+            s = entry["scan"]
+            conn.execute(
+                "INSERT OR REPLACE INTO scans (id, barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, ?, ?, ?)",
+                (s["id"], s["barcode"], s["eligible"], s["cashed_out"], s["scanned_at"]),
+            )
+            to_undo.append(entry)
+        elif action == "delete_scan":
+            conn.execute("DELETE FROM scans WHERE id = ?", (entry["scan"]["id"],))
+            to_undo.append(entry)
+        elif action == "cashout":
+            c = entry["cashout"]
+            scan_ids = entry["scan_ids"]
+            conn.execute(
+                "INSERT OR REPLACE INTO cashouts (id, container_count, amount_aud, note, cashed_out_at) VALUES (?, ?, ?, ?, ?)",
+                (c["id"], c["container_count"], c["amount_aud"], c["note"], c["cashed_out_at"]),
+            )
+            if scan_ids:
+                placeholders = ",".join("?" * len(scan_ids))
+                conn.execute(
+                    f"UPDATE scans SET cashed_out = 1 WHERE id IN ({placeholders})",
+                    scan_ids,
+                )
+            to_undo.append(entry)
+
+
+@app.post("/api/undo")
+async def api_undo():
+    if not UNDO_STACK:
+        raise HTTPException(status_code=400, detail="Nothing to undo")
+    entry = UNDO_STACK.pop()
+    _apply_undo_entry(entry, REDO_STACK)
     await sync_ha_sensors()
-    return {"ok": True, "stats": compute_stats()}
+    return {"ok": True, "action": entry["action"], "stats": compute_stats()}
 
 
 @app.post("/api/redo")
@@ -554,19 +599,9 @@ async def api_redo():
     if not REDO_STACK:
         raise HTTPException(status_code=400, detail="Nothing to redo")
     entry = REDO_STACK.pop()
-    with get_conn() as conn:
-        if entry["action"] == "add_scan":
-            s = entry["scan"]
-            conn.execute(
-                "INSERT OR REPLACE INTO scans (id, barcode, eligible, cashed_out, scanned_at) VALUES (?, ?, ?, ?, ?)",
-                (s["id"], s["barcode"], s["eligible"], s["cashed_out"], s["scanned_at"]),
-            )
-            UNDO_STACK.append(entry)
-        elif entry["action"] == "delete_scan":
-            conn.execute("DELETE FROM scans WHERE id = ?", (entry["scan"]["id"],))
-            UNDO_STACK.append(entry)
+    _apply_redo_entry(entry, UNDO_STACK)
     await sync_ha_sensors()
-    return {"ok": True, "stats": compute_stats()}
+    return {"ok": True, "action": entry["action"], "stats": compute_stats()}
 
 
 @app.get("/api/products")
@@ -596,8 +631,8 @@ async def api_update_product(barcode: str, body: ProductUpdate):
         if not row:
             raise HTTPException(status_code=404, detail="Product not found")
 
-        new_name = body.name if body.name is not None else row["name"]
-        new_qty = body.quantity if body.quantity is not None else row["quantity"]
+        new_name = body.name.strip() if body.name is not None and body.name.strip() else row["name"]
+        new_qty = body.quantity.strip() if body.quantity is not None else row["quantity"]
         new_type = (
             normalize_type(body.container_type)
             if body.container_type is not None
@@ -626,7 +661,7 @@ async def api_update_product(barcode: str, body: ProductUpdate):
             )
 
     await sync_ha_sensors()
-    return {"ok": True, "container_type": new_type, "stats": compute_stats()}
+    return {"ok": True, "name": new_name, "container_type": new_type, "stats": compute_stats()}
 
 
 @app.delete("/api/products/{barcode}")
@@ -731,18 +766,39 @@ async def api_delete_scan(scan_id: int):
 async def api_cashout(body: CashoutRequest):
     opts = load_options()
     rate_aud = opts["refund_cents"] / 100.0
+    ts = now_iso()
+    note = (body.note or "").strip()
     with get_conn() as conn:
-        count = conn.execute(
-            "SELECT COUNT(*) FROM scans WHERE cashed_out = 0 AND eligible = 1"
-        ).fetchone()[0]
+        uncashed_rows = conn.execute(
+            "SELECT id, eligible FROM scans WHERE cashed_out = 0"
+        ).fetchall()
+        eligible_ids = [r["id"] for r in uncashed_rows if r["eligible"] == 1]
+        all_uncashed_ids = [r["id"] for r in uncashed_rows]
+        count = len(eligible_ids)
         if count == 0:
             raise HTTPException(status_code=400, detail="No eligible containers to cash out")
         amount = round(count * rate_aud, 2)
-        conn.execute(
+        cur = conn.execute(
             "INSERT INTO cashouts (container_count, amount_aud, note, cashed_out_at) VALUES (?, ?, ?, ?)",
-            (count, amount, (body.note or "").strip(), now_iso()),
+            (count, amount, note, ts),
         )
+        cashout_id = cur.lastrowid
         conn.execute("UPDATE scans SET cashed_out = 1 WHERE cashed_out = 0")
+
+    UNDO_STACK.append(
+        {
+            "action": "cashout",
+            "cashout": {
+                "id": cashout_id,
+                "container_count": count,
+                "amount_aud": amount,
+                "note": note,
+                "cashed_out_at": ts,
+            },
+            "scan_ids": all_uncashed_ids,
+        }
+    )
+    REDO_STACK.clear()
 
     await sync_ha_sensors()
     return {"ok": True, "count": count, "amount_aud": amount, "stats": compute_stats()}
