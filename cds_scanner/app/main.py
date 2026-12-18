@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import os
 import sqlite3
@@ -7,7 +9,7 @@ from typing import List, Optional
 
 import httpx
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
 DATA_DIR = Path("/data")
@@ -23,7 +25,6 @@ TEMPLATE_PATH = BASE_DIR / "templates" / "index.html"
 
 CONTAINER_TYPES = ["Can", "Plastic", "Glass", "Carton", "Other", "Unknown"]
 
-# Undo/redo stack for scan mutations (stores deleted/undone scan rows)
 UNDO_STACK: List[dict] = []
 REDO_STACK: List[dict] = []
 
@@ -314,7 +315,7 @@ async def lookup_open_food_facts(barcode: str) -> tuple[str, str]:
     if not opts.get("open_food_facts_lookup", True):
         return "Unknown Drink", ""
     url = f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
-    headers = {"User-Agent": "CDSScannerHA/1.3 (homeassistant-local-app)"}
+    headers = {"User-Agent": "CDSScannerHA/1.4 (homeassistant-local-app)"}
     try:
         async with httpx.AsyncClient(timeout=5.0, headers=headers) as client:
             r = await client.get(url, params={"fields": "product_name,brands,quantity"})
@@ -577,13 +578,13 @@ async def api_products(q: str = ""):
                 """
                 SELECT * FROM products
                 WHERE barcode LIKE ? OR name LIKE ? OR container_type LIKE ? OR notes LIKE ?
-                ORDER BY updated_at DESC LIMIT 200
+                ORDER BY updated_at DESC LIMIT 300
                 """,
                 (like, like, like, like),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM products ORDER BY updated_at DESC LIMIT 200"
+                "SELECT * FROM products ORDER BY updated_at DESC LIMIT 300"
             ).fetchall()
     return [dict(r) for r in rows]
 
@@ -628,6 +629,69 @@ async def api_update_product(barcode: str, body: ProductUpdate):
     return {"ok": True, "container_type": new_type, "stats": compute_stats()}
 
 
+@app.delete("/api/products/{barcode}")
+async def api_delete_product(barcode: str):
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM products WHERE barcode = ?", (barcode,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Product not found")
+    await sync_ha_sensors()
+    return {"ok": True, "stats": compute_stats()}
+
+
+@app.get("/api/export/library.csv")
+async def export_library_csv():
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["barcode", "name", "quantity", "container_type", "eligible", "verified", "notes", "updated_at"])
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM products ORDER BY name ASC").fetchall()
+        for r in rows:
+            writer.writerow([
+                r["barcode"], r["name"], r["quantity"], r["container_type"],
+                "yes" if r["eligible"] else "no",
+                "yes" if r["verified"] else "no",
+                r["notes"], r["updated_at"],
+            ])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="cds_scanner_library.csv"'},
+    )
+
+
+@app.get("/api/export/history.csv")
+async def export_history_csv():
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["scan_id", "barcode", "name", "container_type", "eligible", "cashed_out", "scanned_at"])
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT s.id, s.barcode, COALESCE(p.name, 'Unknown Drink') AS name,
+                   COALESCE(p.container_type, 'Unknown') AS container_type,
+                   s.eligible, s.cashed_out, s.scanned_at
+            FROM scans s
+            LEFT JOIN products p ON p.barcode = s.barcode
+            ORDER BY s.id DESC
+            """
+        ).fetchall()
+        for r in rows:
+            writer.writerow([
+                r["id"], r["barcode"], r["name"], r["container_type"],
+                "yes" if r["eligible"] else "no",
+                "yes" if r["cashed_out"] else "no",
+                r["scanned_at"],
+            ])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="cds_scanner_history.csv"'},
+    )
+
+
 @app.get("/api/history")
 async def api_history():
     with get_conn() as conn:
@@ -639,7 +703,7 @@ async def api_history():
                    COALESCE(p.container_type, 'Unknown') AS container_type
             FROM scans s
             LEFT JOIN products p ON p.barcode = s.barcode
-            ORDER BY s.id DESC LIMIT 50
+            ORDER BY s.id DESC LIMIT 80
             """
         ).fetchall()
         cashouts = conn.execute(
