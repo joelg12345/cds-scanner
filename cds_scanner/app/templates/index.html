@@ -265,12 +265,18 @@
 
   <div id="tab-history" class="panel card">
     <div class="row" style="margin-top:0; margin-bottom:14px;">
-      <input id="cashout-note" type="text" style="flex:1; min-width:200px;" placeholder="Optional notes..." />
+      <input id="cashout-note" type="text" style="flex:1; min-width:200px;" placeholder="Optional payout notes..." />
       <button class="btn-primary" onclick="cashOut()">Cash Out Bag</button>
       <a class="btn-secondary" style="text-decoration:none; display:inline-flex; align-items:center;" href="api/export/history.csv">Export CSV</a>
       <button class="btn-soft-danger" id="btn-clear-cashouts" onclick="clearCashouts()">Clear Cash Out Log</button>
     </div>
-    <h3 style="margin:8px 0;">Recent Scans</h3>
+    <div class="row" style="justify-content:space-between; margin:8px 0;">
+      <h3 style="margin:0;">Recent Scans</h3>
+      <div style="display:flex; gap:6px;">
+        <button type="button" class="pill-toggle on" id="hist-filter-all" onclick="setHistoryFilter('all')">All</button>
+        <button type="button" class="pill-toggle" id="hist-filter-uncashed" onclick="setHistoryFilter('uncashed')">Uncashed Bag</button>
+      </div>
+    </div>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Drink</th><th>Type</th><th>Status</th><th>When</th><th></th></tr></thead>
@@ -280,7 +286,7 @@
     <h3 style="margin:20px 0 8px;">Cash Out Log</h3>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Containers</th><th>Amount</th><th>Note</th><th>Date</th></tr></thead>
+        <thead><tr><th>Batch</th><th>Containers</th><th>Amount</th><th>Note</th><th>Date</th></tr></thead>
         <tbody id="cashouts-body"></tbody>
       </table>
     </div>
@@ -311,6 +317,7 @@
     let clearTimer = null;
     const armedDeletes = new Set();
     let eventSource = null;
+    let historyFilter = "all";
 
     let hidBuffer = "";
     let hidLastKey = 0;
@@ -852,13 +859,20 @@
       }
     }
 
+    function setHistoryFilter(mode) {
+      historyFilter = mode;
+      document.getElementById("hist-filter-all").classList.toggle("on", mode === "all");
+      document.getElementById("hist-filter-uncashed").classList.toggle("on", mode === "uncashed");
+      loadHistory();
+    }
+
     async function loadHistory() {
-      const res = await fetch("api/history");
+      const res = await fetch(`api/history?filter=${encodeURIComponent(historyFilter)}`);
       if (!res.ok) return;
       const data = await res.json();
       document.getElementById("history-body").innerHTML = data.scans.map(s => `
         <tr>
-          <td><strong>${s.name}</strong><div class="muted">${s.barcode}${s.cashed_out ? " • Cashed" : ""}</div></td>
+          <td><strong>${s.name}</strong><div class="muted">${s.barcode}${s.cashed_out ? ` • Cashed${s.cashout_id ? " #" + s.cashout_id : ""}` : ""}</div></td>
           <td class="muted">${s.container_type || "Unknown"}</td>
           <td><span class="badge ${s.eligible ? "badge-ok" : "badge-no"}">${s.eligible ? "10c" : "NO"}</span></td>
           <td class="muted">${new Date(s.scanned_at).toLocaleString()}</td>
@@ -867,6 +881,7 @@
       `).join("");
       document.getElementById("cashouts-body").innerHTML = data.cashouts.map(c => `
         <tr>
+          <td class="muted">#${c.id}</td>
           <td>${c.container_count}</td>
           <td>$${Number(c.amount_aud).toFixed(2)}</td>
           <td>${c.note || "-"}</td>
@@ -898,7 +913,7 @@
       document.getElementById("cashout-note").value = "";
       updateStatsUI(data.stats);
       playFeedback(true);
-      showToast("Bag Cashed Out", `${data.count} containers • $${Number(data.amount_aud).toFixed(2)} AUD`, true);
+      showToast("Bag Cashed Out", `Batch #${data.cashout_id} • ${data.count} containers • $${Number(data.amount_aud).toFixed(2)} AUD`, true);
       loadHistory();
     }
 
@@ -916,7 +931,7 @@
       const res = await fetch("api/cashouts", { method: "DELETE" });
       if (res.ok) {
         updateStatsUI((await res.json()).stats);
-        showToast("Log Cleared", "Lifetime refund reset to $0.00", true);
+        showToast("Log Cleared", "Payout receipts cleared • scan history kept", true);
         loadHistory();
       }
     }
