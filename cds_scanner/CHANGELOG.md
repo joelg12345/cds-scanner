@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.21.3
+- Removing many items at once is now much faster.
+
 ## 1.21.2
 - Select button moved beside the filters and search, and added Deselect all.
 
