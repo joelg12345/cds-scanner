@@ -216,6 +216,24 @@
     #chart .fill { width:100%; background:var(--accent); opacity:.65; }
     #chart .now .fill { opacity:1; }
     #chart small { color:var(--muted); font-size:.72rem; white-space:nowrap; }
+    .help { border:1px solid var(--border); border-radius:var(--radius); padding:12px 14px; margin:12px 0; }
+    .help p { margin:6px 0 12px; } .help ol { margin:6px 0 0; padding-left:20px; display:grid; gap:6px; }
+    .layout, .side, .main { display:contents; }
+    @media (min-width:900px) {
+      body { max-width:1200px; }
+      .layout { display:grid; grid-template-columns:340px minmax(0,1fr); gap:20px; align-items:start; }
+      .side, .main { display:block; min-width:0; }
+      .type-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
+    @media (max-width:600px) {
+      .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td { display:block; width:100%; min-width:0; box-sizing:border-box; }
+      .table-wrap thead, .table-wrap thead tr { display:flex; flex-wrap:wrap; gap:6px; }
+      .table-wrap thead th { border:1px solid var(--border); border-radius:999px; padding:5px 10px; }
+      .table-wrap th:empty { display:none; }
+      .table-wrap tbody tr { border:1px solid var(--border); border-radius:var(--radius); margin-top:8px; padding:6px 10px; }
+      .table-wrap tbody td { border:none; padding:4px 0; overflow-wrap:anywhere; }
+      .table-wrap tbody td:not(:first-child)[data-label]:not([data-label=""])::before { content:attr(data-label); display:inline-block; width:70px; color:var(--muted); font-size:.78rem; }
+    }
   </style>
 </head>
 <body>
@@ -299,7 +317,17 @@
     <h3>Backup and restore</h3>
     <p class="muted">Backup downloads your library, history and cash-outs. Restore replaces everything with the file you choose.</p>
     <p><a class="btn-secondary" href="api/backup" download>Download backup</a></p>
-    <p class="muted">A copy is also saved daily, keeping the last seven. <a href="api/backup/latest" download>Download the latest</a></p>
+    <div class="help">
+      <strong>Automatic backups</strong>
+      <p id="backup-status"></p>
+      <p><a class="btn-secondary" href="api/backup/latest" download>Download latest automatic backup</a></p>
+      <strong>How to use them</strong>
+      <ol>
+        <li>Every so often, download a backup and keep it somewhere other than Home Assistant.</li>
+        <li>To get your data back, choose that file under <em>Restore from a backup</em>. It replaces everything currently in the app.</li>
+        <li>Change how many days are kept in the add-on's <em>Configuration</em> tab (0 turns automatic backups off).</li>
+      </ol>
+    </div>
     <label class="muted">Restore from a backup <input type="file" accept=".json,application/json" onchange="restoreBackup(this)"></label>
     <details id="advanced">
       <summary style="cursor:pointer;">Advanced settings</summary>
@@ -860,6 +888,10 @@
       document.getElementById("stat-refund").textContent = `$${Number(s.refund_aud).toFixed(2)}`;
       document.getElementById("stat-ineligible").textContent = s.ineligible_count;
       document.getElementById("stat-lifetime").textContent = `$${Number(s.lifetime_refund_aud).toFixed(2)}`;
+      const keep = s.backup_keep ?? 7;
+      document.getElementById("backup-status").textContent = keep
+        ? `On. The add-on saves one copy a day and keeps the newest ${keep}.`
+        : "Off. Only the backups you download yourself are made.";
       const goal = s.bag_goal || 100;
       const bar = document.getElementById("goal-bar");
       bar.max = goal;
@@ -1715,6 +1747,24 @@
     ["res-type", "man-type", "bulk-type", "unk-type"].forEach((id) => { document.getElementById(id).innerHTML = typeOptions("Unknown"); });
     loadAdvanced();
     setupSorting();
+    (function setupLayout() {
+      const layout = document.createElement("div"), side = document.createElement("div"), main = document.createElement("div");
+      layout.className = "layout"; side.className = "side"; main.className = "main";
+      const kpi = document.querySelector(".kpi-grid");
+      kpi.before(layout);
+      side.append(kpi, document.getElementById("who-row"), document.getElementById("goal-bar").parentElement,
+        document.getElementById("needs-row"), document.querySelector(".type-grid"));
+      main.append(document.querySelector(".nav-tabs"), ...document.querySelectorAll(".panel"));
+      layout.append(side, main);
+    })();
+    document.querySelectorAll("#library-body, #history-body, #cashouts-body").forEach((body) => {
+      const label = () => {
+        const names = [...body.closest("table").querySelectorAll("th")].map((th) => th.textContent.trim());
+        [...body.rows].forEach((row) => [...row.cells].forEach((cell, i) => { cell.dataset.label = names[i] === "Actions" ? "" : names[i]; }));
+      };
+      new MutationObserver(label).observe(body, { childList: true });
+      label();
+    });
     setupSelect("history-body", (r) => r.querySelector('[onclick^="deleteScan"]')?.getAttribute("onclick").match(/\d+/)[0], "scans");
     setupSelect("library-body", (r) => r.id.slice(4), "products");
     loadNeeds();
