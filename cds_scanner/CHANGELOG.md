@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.21.4
+- Adding many of one drink is now fast. Bulk adds and removals undo in one step.
+
 ## 1.21.3
 - Removing many items at once is now much faster.
 
