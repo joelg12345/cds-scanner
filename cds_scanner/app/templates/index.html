@@ -663,6 +663,9 @@
       const res = await fetch("api/products");
       if (!res.ok) return;
       const items = (await res.json()).filter((p) => !p.verified && p.name === "Unknown Drink");
+      // Close the form if another device has already dealt with this item.
+      const dlg = document.getElementById("unknown-dialog");
+      if (dlg.open && !document.getElementById("unk-remove").hidden && !items.some((p) => p.barcode === unknownItem.barcode)) dlg.close();
       const box = document.getElementById("needs-row");
       box.hidden = !items.length;
       const title = document.createElement("strong");
@@ -784,6 +787,7 @@
       listTimer = setTimeout(async () => {
         const editing = [...document.querySelectorAll('[id^="edit-name-"]')].some((el) => el.style.display !== "none");
         if (!editing) loadLibrary();
+        loadNeeds();
         await loadPeople();
         loadHistory();
         if (document.getElementById("tab-history").offsetParent) loadChart();
@@ -892,6 +896,17 @@
       paint();
     }
 
+    // Catch up on anything missed while asleep or disconnected.
+    async function resync() {
+      if (document.hidden) return;
+      try {
+        const res = await fetch("api/stats");
+        if (res.ok) updateStatsUI(await res.json());
+      } catch (_) {}
+    }
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("online", resync);
+
     function updateStatsUI(s) {
       if (!s) return;
       refreshLists();
@@ -924,6 +939,7 @@
       const statusEl = document.getElementById("sync-status");
       eventSource = new EventSource("api/events");
       eventSource.onopen = () => {
+        resync();
         statusEl.textContent = "Live multi-device sync active • USB auto-capture armed";
       };
       eventSource.onmessage = (ev) => {
