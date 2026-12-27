@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.23.0
+- Layouts for phones, tablets and computers. Configurable automatic backups with instructions.
+
 ## 1.22.0
 - Remove button for drinks in Needs details, and a new chart with Day, Week and Month views.
 
