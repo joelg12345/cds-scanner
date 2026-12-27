@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.23.2
+- Needs details and people now update on all devices, with a catch-up after sleep or reconnection.
+
 ## 1.23.1
 - Vibration through the Home Assistant app, and a test button.
 
