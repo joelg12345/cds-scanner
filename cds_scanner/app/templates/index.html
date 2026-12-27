@@ -308,6 +308,7 @@
       <button type="button" class="pill-toggle" id="toggle-theme" onclick="toggleTheme()">Dark mode: OFF</button>
       <button class="pill-toggle on" id="toggle-sound" onclick="togglePref('sound')">Sound: ON</button>
       <button class="pill-toggle on" id="toggle-vib" onclick="togglePref('vib')">Vibrate: ON</button>
+      <button type="button" class="btn-ghost" onclick="buzz(true)">Test vibration</button>
       <button class="pill-toggle on" id="toggle-autoparse" onclick="togglePref('autoPauseCam')">Auto-Pause Cam: ON</button>
     </div>
     <p><label><input type="checkbox" id="who-on" onchange="setWhoOn(this.checked)"> Ask who is scanning (this device)</label></p>
@@ -731,14 +732,24 @@
       syncPrefButtons();
     }
 
+    function buzz(eligible) {
+      // The Home Assistant app vibrates when its own page receives a "haptic" event.
+      try {
+        if (window.parent !== window) {
+          const event = new window.parent.Event("haptic");
+          event.detail = eligible ? "success" : "failure";
+          window.parent.dispatchEvent(event);
+        }
+      } catch (_) {}
+      try { navigator.vibrate?.(eligible ? [80] : [120, 60, 120]); } catch (_) {}
+    }
+
     function playFeedback(eligible) {
       const flash = document.getElementById("flash-overlay");
       flash.className = "flash-overlay " + (eligible ? "ok" : "no");
       setTimeout(() => { flash.className = "flash-overlay"; }, 180);
 
-      if (prefs.vib && typeof navigator.vibrate === "function") {
-        try { navigator.vibrate(eligible ? [50] : [80, 50, 80]); } catch (_) {}
-      }
+      if (prefs.vib) buzz(eligible);
       if (!prefs.sound) return;
       try {
         if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
