@@ -32,7 +32,7 @@ In **Settings**, download a backup file, or restore one. Restoring replaces all 
 - **Removing several:** press **Select**, tap the rows, then remove them together.
 - **Sorting:** tap a column heading in Library or History; tap again to reverse.
 - **Library:** search, edit, remove and export your drinks.
-- **History:** review scans, see a monthly chart, cash out the bag and export CSV. Product photos come from Open Food Facts when available. **Clear Cash Out Log** removes payout receipts but keeps scan history.
+- **History:** review scans, see a chart by day, week or month, cash out the bag and export CSV. Product photos come from Open Food Facts when available. **Clear Cash Out Log** removes payout receipts but keeps scan history.
 - **Settings:** dark mode, sound, vibration, camera auto-pause and advanced timings. These are saved on each device.
 
 ## Advanced settings
