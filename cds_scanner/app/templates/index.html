@@ -242,6 +242,7 @@
     #goal-bar { height:100%; width:0; border-radius:999px; background:linear-gradient(90deg, color-mix(in srgb, var(--accent) 60%, var(--panel)), var(--accent)); transition:width .4s ease; }
     #goal-card.full #goal-bar { background:#16a34a; }
     #goal-card.full .goal-head strong { color:#16a34a; }
+    input.paid { width:90px; padding:6px 8px; border-radius:8px; border:1px solid var(--border); background:var(--panel); color:var(--text); }
   </style>
 </head>
 <body>
@@ -457,6 +458,7 @@
     <div class="row" style="margin-top:0;">
       <input id="search-input" type="text" style="flex:1; min-width:220px;" placeholder="Search library by name, barcode, or type..." oninput="loadLibrary()" />
       <a class="btn-secondary" style="text-decoration:none; display:inline-flex; align-items:center;" href="api/export/library.csv">Export CSV</a>
+      <label class="btn-secondary" style="cursor:pointer;">Import CSV<input type="file" accept=".csv,text/csv" hidden onchange="importLibrary(this)"></label>
     </div>
     <div class="table-wrap">
       <table>
@@ -502,7 +504,7 @@
     <h3 style="margin:20px 0 8px;">Cash Out Log</h3>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Batch</th><th>Containers</th><th>Amount</th><th>Note</th><th>Date</th></tr></thead>
+        <thead><tr><th>Batch</th><th>Containers</th><th>Amount</th><th>Note</th><th>Date</th><th>Paid</th></tr></thead>
         <tbody id="cashouts-body"></tbody>
       </table>
     </div>
@@ -696,6 +698,32 @@
       }));
     }
 
+    function paidNote(c) {
+      if (c.paid == null) return "";
+      const diff = Math.round((c.paid - c.amount_aud) * 100) / 100;
+      const text = diff === 0 ? "Matches" : `$${Math.abs(diff).toFixed(2)} ${diff < 0 ? "short" : "extra"}`;
+      return `<div style="color:${diff < 0 ? "var(--danger)" : "var(--muted)"}">${text}</div>`;
+    }
+    async function savePaid(cashed_out_at, value) {
+      const res = await fetch("api/cashout-paid", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cashed_out_at, paid: value === "" ? null : Number(value) }) });
+      if (!res.ok) return showToast("Not saved", "Try again", false);
+      document.activeElement?.blur();
+      loadHistory();
+    }
+
+    async function importLibrary(input) {
+      const file = input.files[0];
+      if (!file) return;
+      const res = await fetch("api/import-library", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: await file.text() }) });
+      input.value = "";
+      if (!res.ok) return showToast("Import failed", "Use a file with barcode and name columns", false);
+      const d = await res.json();
+      updateStatsUI(d.stats);
+      showToast("Library imported", `${d.added} added, ${d.updated} updated, ${d.skipped} skipped`, !d.skipped);
+    }
+
     async function restoreBackup(input) {
       const file = input.files[0];
       if (!file) return;
@@ -799,7 +827,7 @@
         loadNeeds();
         refreshCard();
         await loadPeople();
-        loadHistory();
+        if (!document.activeElement?.classList.contains("paid")) loadHistory();
         if (document.getElementById("tab-history").offsetParent) loadChart();
       }, 250);
     }
@@ -985,7 +1013,7 @@
             renderConfirmation(sc, "Synced scan", false);
           }
           if (document.getElementById("tab-history").classList.contains("active")) {
-            loadHistory();
+            if (!document.activeElement?.classList.contains("paid")) loadHistory();
           }
         } catch (_) {}
       };
@@ -1753,6 +1781,7 @@
           <td>$${Number(c.amount_aud).toFixed(2)}</td>
           <td>${c.note || "-"}</td>
           <td class="muted">${new Date(c.cashed_out_at).toLocaleDateString()}</td>
+          <td><input type="number" class="paid" min="0" step="0.10" inputmode="decimal" placeholder="Paid $" aria-label="Amount paid" value="${c.paid ?? ""}" onchange="savePaid('${c.cashed_out_at}', this.value)">${paidNote(c)}</td>
         </tr>
       `).join("");
     }
