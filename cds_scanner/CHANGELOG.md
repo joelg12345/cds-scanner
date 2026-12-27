@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.22.0
+- Remove button for drinks in Needs details, and a new chart with Day, Week and Month views.
+
 ## 1.21.4
 - Adding many of one drink is now fast. Bulk adds and removals undo in one step.
 
