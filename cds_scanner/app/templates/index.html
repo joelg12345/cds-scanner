@@ -234,6 +234,14 @@
       .table-wrap tbody td { border:none; padding:4px 0; overflow-wrap:anywhere; }
       .table-wrap tbody td:not(:first-child)[data-label]:not([data-label=""])::before { content:attr(data-label); display:inline-block; width:70px; color:var(--muted); font-size:.78rem; }
     }
+    .confirm-box.no { background:var(--danger-bg); border-color:var(--danger); }
+    #goal-card { padding:12px 14px; margin-bottom:10px; }
+    .goal-head { display:flex; justify-content:space-between; align-items:baseline; font-weight:600; }
+    .goal-head strong { font-size:1.3rem; color:var(--accent); }
+    .goal-track { height:14px; margin:8px 0 6px; border-radius:999px; background:var(--panel-2); overflow:hidden; }
+    #goal-bar { height:100%; width:0; border-radius:999px; background:linear-gradient(90deg, color-mix(in srgb, var(--accent) 60%, var(--panel)), var(--accent)); transition:width .4s ease; }
+    #goal-card.full #goal-bar { background:#16a34a; }
+    #goal-card.full .goal-head strong { color:#16a34a; }
   </style>
 </head>
 <body>
@@ -279,8 +287,9 @@
     <select id="who" hidden></select>
   </div>
 
-  <div style="margin-bottom:12px;">
-    <progress id="goal-bar" value="0" max="100" style="width:100%; height:10px; accent-color:var(--accent);"></progress>
+  <div id="goal-card" class="card">
+    <div class="goal-head"><span>Bag goal</span><strong id="goal-pct">0%</strong></div>
+    <div class="goal-track" id="goal-track" role="progressbar" aria-label="Bag goal" aria-valuemin="0" aria-valuemax="100"><div id="goal-bar"></div></div>
     <div class="muted" id="goal-text"></div>
   </div>
 
@@ -788,6 +797,7 @@
         const editing = [...document.querySelectorAll('[id^="edit-name-"]')].some((el) => el.style.display !== "none");
         if (!editing) loadLibrary();
         loadNeeds();
+        refreshCard();
         await loadPeople();
         loadHistory();
         if (document.getElementById("tab-history").offsetParent) loadChart();
@@ -907,6 +917,25 @@
     document.addEventListener("visibilitychange", resync);
     window.addEventListener("online", resync);
 
+    // Keep the result card matching the library, wherever the change was made.
+    async function refreshCard() {
+      const code = lastBarcode;
+      const box = document.getElementById("confirm-box");
+      if (!code || box.style.display !== "block") return;
+      const res = await fetch(`api/products?q=${encodeURIComponent(code)}`);
+      if (!res.ok || code !== lastBarcode) return;
+      const p = (await res.json()).find((x) => x.barcode === code);
+      if (!p) { box.style.display = "none"; return; }
+      const eligible = Boolean(p.eligible);
+      box.className = "confirm-box " + (eligible ? "ok" : "no");
+      document.getElementById("res-name").textContent = p.name;
+      document.getElementById("res-meta").textContent = `${code}${p.quantity ? " • " + p.quantity : ""} • ${TYPES[p.container_type] || "Unknown"}`;
+      document.getElementById("res-type").value = p.container_type || "Unknown";
+      const badge = document.getElementById("res-badge");
+      badge.textContent = eligible ? "10c Eligible" : "Not Eligible";
+      badge.className = "badge " + (eligible ? "badge-ok" : "badge-no");
+    }
+
     function updateStatsUI(s) {
       if (!s) return;
       refreshLists();
@@ -920,11 +949,14 @@
         : "Off. Only the backups you download yourself are made.";
       const goal = s.bag_goal || 100;
       const bar = document.getElementById("goal-bar");
-      bar.max = goal;
-      bar.value = Math.min(s.eligible_count, goal);
+      const pct = Math.min(100, Math.round(s.eligible_count * 100 / goal));
+      bar.style.width = `${pct}%`;
+      document.getElementById("goal-pct").textContent = `${pct}%`;
+      document.getElementById("goal-track").setAttribute("aria-valuenow", pct);
+      document.getElementById("goal-card").classList.toggle("full", s.eligible_count >= goal);
       document.getElementById("goal-text").textContent = s.eligible_count >= goal
         ? `Bag goal reached: ${s.eligible_count} of ${goal}. Time to cash out.`
-        : `${s.eligible_count} of ${goal} towards your bag goal`;
+        : `${s.eligible_count} of ${goal} containers • ${goal - s.eligible_count} to go`;
       const tc = s.type_counts || {};
       document.getElementById("type-can").textContent = tc.Can ?? 0;
       document.getElementById("type-plastic").textContent = tc.Plastic ?? 0;
@@ -1779,7 +1811,7 @@
       layout.className = "layout"; side.className = "side"; main.className = "main";
       const kpi = document.querySelector(".kpi-grid");
       kpi.before(layout);
-      side.append(kpi, document.getElementById("who-row"), document.getElementById("goal-bar").parentElement,
+      side.append(kpi, document.getElementById("who-row"), document.getElementById("goal-card"),
         document.getElementById("needs-row"), document.querySelector(".type-grid"));
       main.append(document.querySelector(".nav-tabs"), ...document.querySelectorAll(".panel"));
       layout.append(side, main);
