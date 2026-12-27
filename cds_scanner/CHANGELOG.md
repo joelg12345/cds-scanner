@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.15.0
+- Live History and Library, sortable columns, scanner pictures in History and tinted notifications.
+
 ## 1.14.1
 - Compact scanner picker, fixed notification colours and the hide switch.
 
