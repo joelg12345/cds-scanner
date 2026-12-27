@@ -778,6 +778,30 @@ async def api_restore(data: dict):
     return {"ok": True}
 
 
+@app.get("/api/monthly")
+def api_monthly():
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT substr(scanned_at, 1, 7) AS month, COUNT(*) AS total FROM scans "
+            "WHERE eligible = 1 GROUP BY month ORDER BY month DESC LIMIT 6"
+        ).fetchall()
+    cents = load_options()["refund_cents"]
+    return [{"month": r["month"], "count": r["total"], "aud": r["total"] * cents / 100} for r in reversed(rows)]
+
+
+@app.get("/api/photo/{barcode}")
+async def api_photo(barcode: str):
+    if not barcode.isalnum() or not load_options().get("open_food_facts_lookup", True):
+        return {"url": ""}
+    try:
+        async with httpx.AsyncClient(timeout=5.0, headers={"User-Agent": "CDSScannerHA (homeassistant-local-app)"}) as client:
+            r = await client.get(f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json",
+                                 params={"fields": "image_front_small_url"})
+            return {"url": (r.json().get("product") or {}).get("image_front_small_url", "")}
+    except Exception:
+        return {"url": ""}
+
+
 @app.post("/api/undo")
 async def api_undo():
     if not UNDO_STACK:
