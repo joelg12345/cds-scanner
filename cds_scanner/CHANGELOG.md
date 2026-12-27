@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.14.1
+- Compact scanner picker, fixed notification colours and the hide switch.
+
 ## 1.14.0
 - Profile pictures for people, a switch to turn off "Who is scanning?", and removed container icons.
 
