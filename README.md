@@ -29,7 +29,7 @@ In **Settings**, download a backup file, or restore one. Restoring replaces all 
 - **Scan:** bag value, container counts, undo and redo, torch.
 - **Add / Bulk:** add one drink by hand, or import many, one per line: `barcode,name,type,eligible,size`.
 - **Library:** search, edit, remove and export your drinks.
-- **History:** review scans, cash out the bag and export CSV. **Clear Cash Out Log** removes payout receipts but keeps scan history.
+- **History:** review scans, see a monthly chart, cash out the bag and export CSV. Product photos come from Open Food Facts when available. **Clear Cash Out Log** removes payout receipts but keeps scan history.
 - **Settings:** dark mode, sound, vibration, camera auto-pause and advanced timings. These are saved on each device.
 
 ## Advanced settings
