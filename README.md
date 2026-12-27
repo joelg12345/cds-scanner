@@ -11,6 +11,7 @@ A Home Assistant add-on for tracking 10c Container Deposit Scheme drink containe
 | Option | Default | Meaning |
 |---|---|---|
 | `refund_cents` | 10 | Refund per eligible container, in cents |
+| `bag_goal` | 100 | Eligible containers you aim for before cashing out |
 | `open_food_facts_lookup` | true | Look up unknown barcodes on Open Food Facts |
 
 ## Scanning
@@ -46,6 +47,7 @@ In **Settings**, download a backup file, or restore one. Restoring replaces all 
 | `sensor.cds_ineligible_count` | Ineligible containers |
 | `sensor.cds_refund_aud` | Current bag refund |
 | `sensor.cds_lifetime_refund_aud` | Total cashed out |
+| `sensor.cds_bag_progress` | Progress to your bag goal (%) |
 | `sensor.cds_last_scan` | Last item scanned |
 | `sensor.cds_cans_count` | Cans |
 | `sensor.cds_plastic_count` | Plastic bottles |
