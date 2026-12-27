@@ -1,5 +1,5 @@
 name: "CDS Scanner"
-version: "1.22.0"
+version: "1.23.0"
 url: "https://github.com/joelg12345/cds-scanner"
 slug: "cds_scanner"
 description: "10c Container Deposit Scheme barcode scanner, local library, container-type sensors, live multi-device sync, and Home Assistant integration."
@@ -16,11 +16,13 @@ homeassistant_api: true
 options:
   refund_cents: 10
   bag_goal: 100
+  backup_keep: 7
   people: []
   open_food_facts_lookup: true
 schema:
   refund_cents: int(1,100)
   bag_goal: int(1,10000)
+  backup_keep: int(0,60)
   people:
     - str
   open_food_facts_lookup: bool
