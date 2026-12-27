@@ -184,6 +184,16 @@
     th.sortable { cursor:pointer; user-select:none; white-space:nowrap; }
     th[aria-sort="ascending"]::after { content:" ▲"; }
     th[aria-sort="descending"]::after { content:" ▼"; }
+    #qty-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px; }
+    .mini { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+    .mini-text { flex:1 1 140px; display:flex; flex-direction:column; min-width:0; overflow-wrap:anywhere; }
+    #needs-row { padding:12px 14px; margin-bottom:10px; }
+    #qty-row { clear:both; margin:12px 0 0; padding-top:12px; border-top:1px solid var(--border); }
+    #needs-row { border-left:4px solid #d97706; }
+    .need { padding-top:10px; margin-top:10px; border-top:1px solid var(--border); }
+    .stepper { display:flex; border:1px solid var(--border); border-radius:10px; overflow:hidden; }
+    .stepper button { width:40px; border:none; background:var(--panel-2); color:var(--text); font-size:1.2rem; cursor:pointer; }
+    #qty-row .stepper input { width:56px; border:none; text-align:center; padding:8px 0; background:var(--panel); color:var(--text); appearance:textfield; }
   </style>
 </head>
 <body>
@@ -231,6 +241,8 @@
     <div class="muted" id="goal-text"></div>
   </div>
 
+  <div id="needs-row" class="card" hidden></div>
+
   <div class="type-grid">
     <div class="card type-card"><div class="label">Cans</div><div class="value" id="type-can">0</div></div>
     <div class="card type-card"><div class="label">Plastic</div><div class="value" id="type-plastic">0</div></div>
@@ -262,6 +274,7 @@
     <h3>Backup and restore</h3>
     <p class="muted">Backup downloads your library, history and cash-outs. Restore replaces everything with the file you choose.</p>
     <p><a class="btn-secondary" href="api/backup" download>Download backup</a></p>
+    <p class="muted">A copy is also saved daily, keeping the last seven. <a href="api/backup/latest" download>Download the latest</a></p>
     <label class="muted">Restore from a backup <input type="file" accept=".json,application/json" onchange="restoreBackup(this)"></label>
     <details id="advanced">
       <summary style="cursor:pointer;">Advanced settings</summary>
@@ -323,6 +336,15 @@
         <select id="res-type" style="max-width:240px;" onchange="updateLastType(this.value)"></select>
         <button class="btn-primary" onclick="markLast(true)">10c Eligible</button>
         <button class="btn-danger" onclick="markLast(false)">Not Eligible</button>
+      </div>
+      <div id="qty-row" class="mini" hidden>
+        <span class="mini-text muted">How many of this drink?</span>
+        <div class="stepper">
+          <button type="button" aria-label="One fewer" onclick="stepQty(-1)">−</button>
+          <input id="qty-input" type="number" min="1" max="100" value="1" inputmode="numeric" aria-label="Quantity">
+          <button type="button" aria-label="One more" onclick="stepQty(1)">+</button>
+        </div>
+        <button type="button" class="btn-primary" onclick="addMore()">Add</button>
       </div>
     </div>
   </div>
@@ -524,6 +546,59 @@
       document.getElementById("unknown-dialog").close();
       updateStatsUI(data.stats);
       renderConfirmation({ ...unknownItem, ...body, name: data.name }, "Drink saved", false);
+      loadNeeds();
+    }
+
+    let qtyCode = null;
+    function showQuantity(code) {
+      qtyCode = code;
+      document.getElementById("qty-input").value = 1;
+      document.getElementById("qty-row").hidden = false;
+    }
+    function stepQty(by) {
+      const el = document.getElementById("qty-input");
+      el.value = Math.min(100, Math.max(1, (parseInt(el.value, 10) || 1) + by));
+    }
+    async function addMore() {
+      stepQty(0);
+      const count = Number(document.getElementById("qty-input").value) - 1;
+      if (!count) return showToast("Already counted 1", "Choose a higher number to add more", true);
+      const row = document.getElementById("qty-row");
+      const code = qtyCode;
+      row.hidden = true;
+      let added = 0;
+      for (; added < count; added++) {
+        const res = await fetch("api/scan", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ barcode: code, person: document.getElementById("who").value }) });
+        if (!res.ok) break;
+        updateStatsUI((await res.json()).stats);
+      }
+      showToast(`Added ${added} more`, added === count ? "Use Undo to remove one at a time" : "Stopped early, check the count", added === count);
+    }
+
+    async function loadNeeds() {
+      const res = await fetch("api/products");
+      if (!res.ok) return;
+      const items = (await res.json()).filter((p) => !p.verified && p.name === "Unknown Drink");
+      const box = document.getElementById("needs-row");
+      box.hidden = !items.length;
+      const title = document.createElement("strong");
+      title.textContent = `Needs details (${items.length})`;
+      box.replaceChildren(title, ...items.slice(0, 5).map((p) => {
+        const line = document.createElement("div");
+        line.className = "mini need";
+        const text = document.createElement("div");
+        text.className = "mini-text";
+        text.innerHTML = '<span></span><span class="muted">Unknown drink</span>';
+        text.firstChild.textContent = p.barcode;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn-secondary";
+        b.textContent = "Add details";
+        b.onclick = () => askUnknown(p);
+        line.append(text, b);
+        return line;
+      }));
     }
 
     async function restoreBackup(input) {
@@ -820,6 +895,7 @@
     }
 
     function renderConfirmation(data, subText, withFeedback = true) {
+      if (data.barcode !== qtyCode) document.getElementById("qty-row").hidden = true;
       lastBarcode = data.barcode;
       const box = document.getElementById("confirm-box");
       box.style.display = "block";
@@ -852,7 +928,9 @@
       const data = await res.json();
       updateStatsUI(data.stats);
       renderConfirmation(data, data.is_new ? "New barcode looked up & counted" : "Scanned & counted", true);
+      showQuantity(data.barcode);
       if (data.is_new || (!data.verified && data.name === "Unknown Drink")) askUnknown(data);
+      loadNeeds();
     }
 
     document.getElementById("scan-form").addEventListener("submit", async (e) => {
@@ -1480,6 +1558,7 @@
     ["res-type", "man-type", "bulk-type", "unk-type"].forEach((id) => { document.getElementById(id).innerHTML = typeOptions("Unknown"); });
     loadAdvanced();
     setupSorting();
+    loadNeeds();
     loadPeople();
     syncThemeButton();
     syncPrefButtons();
