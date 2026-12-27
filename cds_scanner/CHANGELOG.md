@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.20.1
+- Quantity stepper moved into the scan result card.
+
+## 1.20.0
+- Removed rapid scan. New card layouts for quantity and Needs details.
+
+## 1.19.1
+- Replaced the 6 and 24 buttons with a quantity stepper.
+
+## 1.19.0
+- Rapid scan mode, 6 and 24 quantity buttons, and daily automatic backups.
+
+## 1.18.0
+- Removed the UPCitemdb lookup and state setting added in 1.17.0.
+
 ## 1.16.0
 - Size field for new drinks, matching container type lists, and camera scanning at any angle.
 
