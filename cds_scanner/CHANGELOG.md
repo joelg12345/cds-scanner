@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.8.1
+- Clearer explanations for Advanced settings.
+
+## 1.8.0
+- Added Dark mode switch in Settings.
+
+## 1.7.1
+- New light colour scheme.
+
+## 1.7.0
+- Moved preferences and Advanced settings to a new Settings tab.
+- Refreshed, tidier design.
+
+## 1.6.4
+- Added Advanced settings for scan timing (saved per device).
+- Added photo barcode scanning for when the live camera is unavailable over HTTP.
+
 ## 1.6.3
 - Added `/api/suggest` to combine local SQLite drink matches and Open Food Facts search results in the Manual Drink Entry dropdown.
 - Fixed slow manual digit typing in Drink Name from triggering automatic barcode scans (only fast scanner bursts or pastes auto-scan).
