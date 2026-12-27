@@ -173,6 +173,11 @@
     html[data-theme="dark"] .confirm-box.ok { color:var(--text); }
     html[data-theme="dark"] .confirm-box.no { background:var(--danger-bg); }
     html[data-theme="dark"] .badge-no, html[data-theme="dark"] .btn-soft-danger, html[data-theme="dark"] .cam-error { color:#fda4af; }
+    .type-icon { width:26px; height:26px; margin:4px auto; background:var(--muted); }
+    .icon-can { -webkit-mask:url(icons/soda-can.svg) center/contain no-repeat; mask:url(icons/soda-can.svg) center/contain no-repeat; }
+    .icon-plastic { -webkit-mask:url(icons/bottle-soda-outline.svg) center/contain no-repeat; mask:url(icons/bottle-soda-outline.svg) center/contain no-repeat; }
+    .icon-glass { -webkit-mask:url(icons/bottle-wine-outline.svg) center/contain no-repeat; mask:url(icons/bottle-wine-outline.svg) center/contain no-repeat; }
+    .icon-carton { -webkit-mask:url(icons/cup-outline.svg) center/contain no-repeat; mask:url(icons/cup-outline.svg) center/contain no-repeat; }
   </style>
 </head>
 <body>
@@ -243,6 +248,9 @@
       <button class="pill-toggle on" id="toggle-vib" onclick="togglePref('vib')">Vibrate: ON</button>
       <button class="pill-toggle on" id="toggle-autoparse" onclick="togglePref('autoPauseCam')">Auto-Pause Cam: ON</button>
     </div>
+    <h3>Home Assistant people</h3>
+    <p class="muted">Tick who should appear under "Who is scanning?". This applies to all devices.</p>
+    <div id="ha-people" style="display:grid; gap:8px; margin-bottom:16px;"></div>
     <h3>Backup and restore</h3>
     <p class="muted">Backup downloads your library, history and cash-outs. Restore replaces everything with the file you choose.</p>
     <p><a class="btn-secondary" href="api/backup" download>Download backup</a></p>
@@ -680,7 +688,19 @@
     }
 
     async function loadPeople() {
-      const { people, totals } = await (await fetch("api/people")).json();
+      const { people, totals, ha, selected } = await (await fetch("api/people")).json();
+      const list = document.getElementById("ha-people");
+      list.replaceChildren(...ha.map((name) => {
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = name;
+        box.checked = selected.includes(name);
+        box.onchange = saveHaPeople;
+        label.append(box, ` ${name}`);
+        return label;
+      }));
+      if (!ha.length) list.textContent = "No Home Assistant people found.";
       const who = document.getElementById("who");
       who.replaceChildren(new Option("Not specified", ""), ...people.map((n) => new Option(n, n)));
       const saved = localStorage.getItem("cds_who");
@@ -693,6 +713,12 @@
         return line;
       }));
       if (!totals.length) box.textContent = "No named scans yet.";
+    }
+
+    async function saveHaPeople() {
+      const names = [...document.querySelectorAll("#ha-people input:checked")].map((b) => b.value);
+      await fetch("api/ha-people", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(names) });
+      loadPeople();
     }
 
     async function loadChart() {
@@ -1323,8 +1349,8 @@
 
     loadAdvanced();
     loadPeople();
-    [["can", "🥫"], ["plastic", "🧴"], ["glass", "🍾"], ["carton", "🧃"]].forEach(([k, icon]) =>
-      document.getElementById(`type-${k}`).insertAdjacentHTML("beforebegin", `<div style="font-size:1.4rem;">${icon}</div>`));
+    ["can", "plastic", "glass", "carton"].forEach((k) =>
+      document.getElementById(`type-${k}`).insertAdjacentHTML("beforebegin", `<div class="type-icon icon-${k}" aria-hidden="true"></div>`));
     syncThemeButton();
     syncPrefButtons();
     populateCameraList();
