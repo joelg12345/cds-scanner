@@ -787,8 +787,9 @@ async def ha_persons() -> dict:
 
 
 @app.post("/api/ha-people")
-def api_set_ha_people(names: List[str]):
+async def api_set_ha_people(names: List[str]):
     DB_PATH.with_name("ha_people.json").write_text(json.dumps(names), encoding="utf-8")
+    await sync_ha_sensors("people_updated")
     return {"ok": True}
 
 
