@@ -771,17 +771,17 @@ def scanner_names() -> list:
     return list(dict.fromkeys(load_options()["people"] + selected_ha_people()))
 
 
-async def ha_person_names() -> list:
+async def ha_persons() -> dict:
     if not SUPERVISOR_TOKEN:
-        return []
+        return {}
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             r = await client.get(f"{HA_API_BASE}/states", headers={"Authorization": f"Bearer {SUPERVISOR_TOKEN}"})
             r.raise_for_status()
-            return sorted(e["attributes"].get("friendly_name") or e["entity_id"]
-                          for e in r.json() if e["entity_id"].startswith("person."))
+            return {e["attributes"].get("friendly_name") or e["entity_id"]: e["attributes"].get("entity_picture") or ""
+                    for e in r.json() if e["entity_id"].startswith("person.")}
     except Exception:
-        return []
+        return {}
 
 
 @app.post("/api/ha-people")
@@ -792,24 +792,18 @@ def api_set_ha_people(names: List[str]):
 
 @app.get("/api/people")
 async def api_people():
+    persons = await ha_persons()
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT p.person, COUNT(*) AS total, SUM(s.cashed_out = 0) AS bag FROM scan_people p "
             "JOIN scans s ON s.id = p.scan_id WHERE s.eligible = 1 GROUP BY p.person ORDER BY total DESC"
         ).fetchall()
-    return {"people": scanner_names(), "ha": await ha_person_names(), "selected": selected_ha_people(), "totals": [dict(r) for r in rows]}
+    return {"people": scanner_names(), "ha": sorted(persons), "pictures": persons, "selected": selected_ha_people(), "totals": [dict(r) for r in rows]}
 
 
 @app.get("/zxing.min.js")
 def zxing_js():
     return FileResponse(Path(__file__).parent / "zxing.min.js", media_type="application/javascript")
-
-
-@app.get("/icons/{name}.svg")
-def icon(name: str):
-    if name not in {"soda-can", "bottle-soda-outline", "bottle-wine-outline", "cup-outline"}:
-        raise HTTPException(status_code=404)
-    return FileResponse(Path(__file__).parent / "icons" / f"{name}.svg", media_type="image/svg+xml")
 
 
 @app.get("/api/backup")
