@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.11.0
+- Monthly chart on History, container icons, product photos and a large tick or cross after each scan.
+
 ## 1.10.0
 - New drinks now open a quick form for name, type and eligibility.
 - Added a bag goal (set in Configuration), progress bar and sensor.cds_bag_progress.
