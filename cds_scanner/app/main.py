@@ -1088,6 +1088,30 @@ async def api_delete_scan(scan_id: int):
     return {"ok": True, "stats": compute_stats()}
 
 
+@app.post("/api/bulk-delete/scans")
+async def api_bulk_delete_scans(ids: List[int]):
+    removed = 0
+    with get_conn() as conn:
+        for scan_id in ids:
+            row = conn.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone()
+            if row:
+                UNDO_STACK.append({"action": "delete_scan", "scan": dict(row)})
+                conn.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
+                removed += 1
+    if removed:
+        REDO_STACK.clear()
+    await sync_ha_sensors("scan_deleted", {"count": removed})
+    return {"removed": removed, "stats": compute_stats()}
+
+
+@app.post("/api/bulk-delete/products")
+async def api_bulk_delete_products(barcodes: List[str]):
+    with get_conn() as conn:
+        removed = conn.executemany("DELETE FROM products WHERE barcode = ?", [(b,) for b in barcodes]).rowcount
+    await sync_ha_sensors("product_deleted", {"count": removed})
+    return {"removed": removed, "stats": compute_stats()}
+
+
 @app.post("/api/cashout")
 async def api_cashout(body: CashoutRequest):
     opts = load_options()
