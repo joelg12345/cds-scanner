@@ -179,8 +179,11 @@
     #who-chips button { flex:none; background:none; border:2px solid transparent; border-radius:50%; padding:2px; cursor:pointer; line-height:0; color:var(--text); }
     #who-chips button[aria-pressed="true"] { border-color:var(--accent); }
     #who-chips button > * { margin:0 !important; line-height:32px !important; }
-    .toast { background:var(--panel); color:var(--text); border:1px solid var(--border); border-left:5px solid #166534; box-shadow:0 8px 24px rgba(0,0,0,.2); }
-    .toast.no { border-left-color:var(--danger); }
+    .toast { background:color-mix(in srgb, #16a34a 18%, var(--panel)); color:var(--text); border:2px solid #16a34a; }
+    .toast.no { background:color-mix(in srgb, #dc2626 18%, var(--panel)); border-color:#dc2626; }
+    th.sortable { cursor:pointer; user-select:none; white-space:nowrap; }
+    th[aria-sort="ascending"]::after { content:" ▲"; }
+    th[aria-sort="descending"]::after { content:" ▼"; }
   </style>
 </head>
 <body>
@@ -625,8 +628,53 @@
       showToast._t = setTimeout(() => { t.className = "toast"; }, 3000);
     }
 
+    let listTimer = null;
+    function refreshLists() {
+      clearTimeout(listTimer);
+      listTimer = setTimeout(async () => {
+        const editing = [...document.querySelectorAll('[id^="edit-name-"]')].some((el) => el.style.display !== "none");
+        if (!editing) loadLibrary();
+        await loadPeople();
+        loadHistory();
+        if (document.getElementById("tab-history").offsetParent) loadChart();
+      }, 250);
+    }
+
+    function setupSorting() {
+      document.querySelectorAll("#library-body, #history-body").forEach((body) => {
+        const heads = [...body.closest("table").querySelectorAll("th")];
+        let col = -1, dir = 1;
+        const value = (row) => {
+          const cell = row.cells[col];
+          return cell.dataset.sort || cell.querySelector("select")?.value || cell.textContent.trim();
+        };
+        const observer = new MutationObserver(() => apply());
+        const apply = () => {
+          if (col < 0) return;
+          observer.disconnect();
+          body.append(...[...body.rows].sort((a, b) => dir * value(a).localeCompare(value(b), undefined, { numeric: true })));
+          observer.observe(body, { childList: true });
+        };
+        observer.observe(body, { childList: true });
+        heads.forEach((th, i) => {
+          if (!th.textContent.trim() || th.textContent === "Actions") return;
+          th.className = "sortable";
+          th.tabIndex = 0;
+          th.onclick = () => {
+            dir = col === i ? -dir : 1;
+            col = i;
+            heads.forEach((h) => h.removeAttribute("aria-sort"));
+            th.setAttribute("aria-sort", dir > 0 ? "ascending" : "descending");
+            apply();
+          };
+          th.onkeydown = (e) => { if (e.key === "Enter") th.click(); };
+        });
+      });
+    }
+
     function updateStatsUI(s) {
       if (!s) return;
+      refreshLists();
       document.getElementById("stat-eligible").textContent = s.eligible_count;
       document.getElementById("stat-refund").textContent = `$${Number(s.refund_aud).toFixed(2)}`;
       document.getElementById("stat-ineligible").textContent = s.ineligible_count;
@@ -1323,10 +1371,10 @@
       const data = await res.json();
       document.getElementById("history-body").innerHTML = data.scans.map(s => `
         <tr>
-          <td><strong>${s.name}</strong><div class="muted">${s.barcode}${s.cashed_out ? ` • Cashed${s.cashout_id ? " #" + s.cashout_id : ""}` : ""}</div></td>
+          <td>${s.person ? avatar(s.person).outerHTML : ""}<strong>${s.name}</strong><div class="muted">${s.person ? s.person.replace(/</g, "&lt;") + " • " : ""}${s.barcode}${s.cashed_out ? ` • Cashed${s.cashout_id ? " #" + s.cashout_id : ""}` : ""}</div></td>
           <td class="muted">${s.container_type || "Unknown"}</td>
           <td><span class="badge ${s.eligible ? "badge-ok" : "badge-no"}">${s.eligible ? "10c" : "NO"}</span></td>
-          <td class="muted">${new Date(s.scanned_at).toLocaleString()}</td>
+          <td class="muted" data-sort="${s.scanned_at}">${new Date(s.scanned_at).toLocaleString()}</td>
           <td><button class="btn-ghost" onclick="deleteScan(${s.id})">Remove</button></td>
         </tr>
       `).join("");
@@ -1388,6 +1436,7 @@
     }
 
     loadAdvanced();
+    setupSorting();
     loadPeople();
     syncThemeButton();
     syncPrefButtons();
