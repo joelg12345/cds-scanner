@@ -173,11 +173,6 @@
     html[data-theme="dark"] .confirm-box.ok { color:var(--text); }
     html[data-theme="dark"] .confirm-box.no { background:var(--danger-bg); }
     html[data-theme="dark"] .badge-no, html[data-theme="dark"] .btn-soft-danger, html[data-theme="dark"] .cam-error { color:#fda4af; }
-    .type-icon { width:26px; height:26px; margin:4px auto; background:var(--muted); }
-    .icon-can { -webkit-mask:url(icons/soda-can.svg) center/contain no-repeat; mask:url(icons/soda-can.svg) center/contain no-repeat; }
-    .icon-plastic { -webkit-mask:url(icons/bottle-soda-outline.svg) center/contain no-repeat; mask:url(icons/bottle-soda-outline.svg) center/contain no-repeat; }
-    .icon-glass { -webkit-mask:url(icons/bottle-wine-outline.svg) center/contain no-repeat; mask:url(icons/bottle-wine-outline.svg) center/contain no-repeat; }
-    .icon-carton { -webkit-mask:url(icons/cup-outline.svg) center/contain no-repeat; mask:url(icons/cup-outline.svg) center/contain no-repeat; }
   </style>
 </head>
 <body>
@@ -216,7 +211,8 @@
   </div>
 
   <label id="who-row" hidden style="display:block; margin-bottom:10px;">Who is scanning?
-    <select id="who" onchange="localStorage.setItem('cds_who', this.value)"></select>
+    <select id="who" onchange="showWho()"></select>
+    <span id="who-pic"></span>
   </label>
 
   <div style="margin-bottom:12px;">
@@ -248,6 +244,7 @@
       <button class="pill-toggle on" id="toggle-vib" onclick="togglePref('vib')">Vibrate: ON</button>
       <button class="pill-toggle on" id="toggle-autoparse" onclick="togglePref('autoPauseCam')">Auto-Pause Cam: ON</button>
     </div>
+    <p><label><input type="checkbox" id="who-on" onchange="setWhoOn(this.checked)"> Ask who is scanning (this device)</label></p>
     <h3>Home Assistant people</h3>
     <p class="muted">Tick who should appear under "Who is scanning?". This applies to all devices.</p>
     <div id="ha-people" style="display:grid; gap:8px; margin-bottom:16px;"></div>
@@ -687,8 +684,26 @@
       }
     }
 
+    let pictures = {};
+    function avatar(name) {
+      const el = document.createElement(pictures[name] ? "img" : "span");
+      if (pictures[name]) { el.src = pictures[name]; el.alt = ""; }
+      else el.textContent = name.charAt(0).toUpperCase();
+      el.style.cssText = "display:inline-block; width:32px; height:32px; border-radius:50%; object-fit:cover; vertical-align:middle; margin-right:8px; text-align:center; line-height:32px; background:var(--panel-2);";
+      return el;
+    }
+    function showWho() {
+      const name = document.getElementById("who").value;
+      document.getElementById("who-pic").replaceChildren(...(name ? [avatar(name)] : []));
+    }
+    function setWhoOn(on) {
+      localStorage.setItem("cds_who_on", on ? "1" : "0");
+      loadPeople();
+    }
+
     async function loadPeople() {
-      const { people, totals, ha, selected } = await (await fetch("api/people")).json();
+      const { people, totals, ha, selected, pictures: found } = await (await fetch("api/people")).json();
+      pictures = found;
       const list = document.getElementById("ha-people");
       list.replaceChildren(...ha.map((name) => {
         const label = document.createElement("label");
@@ -697,19 +712,25 @@
         box.value = name;
         box.checked = selected.includes(name);
         box.onchange = saveHaPeople;
-        label.append(box, ` ${name}`);
+        label.append(box, " ", avatar(name), name);
         return label;
       }));
       if (!ha.length) list.textContent = "No Home Assistant people found.";
       const who = document.getElementById("who");
+      const current = who.value;
       who.replaceChildren(new Option("Not specified", ""), ...people.map((n) => new Option(n, n)));
-      const saved = localStorage.getItem("cds_who");
-      who.value = people.includes(saved) ? saved : "";
-      document.getElementById("who-row").hidden = !people.length;
+      who.value = people.includes(current) ? current : "";
+      const on = localStorage.getItem("cds_who_on") !== "0";
+      document.getElementById("who-on").checked = on;
+      if (!on) who.value = "";
+      document.getElementById("who-row").hidden = !on || !people.length;
+      showWho();
       const box = document.getElementById("people-totals");
       box.replaceChildren(...totals.map((t) => {
         const line = document.createElement("div");
+        line.style.marginBottom = "8px";
         line.textContent = `${t.person}: ${t.total} containers all time, ${t.bag} in this bag`;
+        line.prepend(avatar(t.person));
         return line;
       }));
       if (!totals.length) box.textContent = "No named scans yet.";
@@ -1349,8 +1370,6 @@
 
     loadAdvanced();
     loadPeople();
-    ["can", "plastic", "glass", "carton"].forEach((k) =>
-      document.getElementById(`type-${k}`).insertAdjacentHTML("beforebegin", `<div class="type-icon icon-${k}" aria-hidden="true"></div>`));
     syncThemeButton();
     syncPrefButtons();
     populateCameraList();
