@@ -736,7 +736,7 @@
       });
     }
 
-    function setupSelect(bodyId, getKey, url, noun) {
+    function setupSelect(bodyId, getKey, noun) {
       const body = document.getElementById(bodyId), table = body.closest("table");
       const picked = new Set();
       let on = false, armed = false;
@@ -781,16 +781,15 @@
         if (!armed) { armed = true; return paint(); }
         armed = false;
         remove.disabled = true;
-        let failed = 0, stats = null;
-        for (const key of picked) {
-          const res = await fetch(url(key), { method: "DELETE" });
-          if (!res.ok) { failed++; continue; }
-          stats = (await res.json()).stats || stats;
-        }
-        const done = picked.size - failed;
+        remove.textContent = "Removing…";
+        const keys = [...picked];
+        const res = await fetch(`api/bulk-delete/${noun}`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(noun === "scans" ? keys.map(Number) : keys) }).catch(() => null);
+        if (!res || !res.ok) { paint(); return showToast("Not removed", "Try again", false); }
+        const data = await res.json();
         on = false; picked.clear(); paint();
-        if (stats) updateStatsUI(stats); else refreshLists();
-        showToast(`Removed ${done} ${noun}`, failed ? `${failed} could not be removed` : "", !failed);
+        updateStatsUI(data.stats);
+        showToast(`Removed ${data.removed} ${noun === "products" ? "drinks" : "scans"}`, "", true);
       };
       const pick = (e) => {
         const row = e.target.closest("tr");
@@ -1636,8 +1635,8 @@
     ["res-type", "man-type", "bulk-type", "unk-type"].forEach((id) => { document.getElementById(id).innerHTML = typeOptions("Unknown"); });
     loadAdvanced();
     setupSorting();
-    setupSelect("history-body", (r) => r.querySelector('[onclick^="deleteScan"]')?.getAttribute("onclick").match(/\d+/)[0], (id) => `api/scans/${id}`, "scans");
-    setupSelect("library-body", (r) => r.id.slice(4), (code) => `api/products/${encodeURIComponent(code)}`, "drinks");
+    setupSelect("history-body", (r) => r.querySelector('[onclick^="deleteScan"]')?.getAttribute("onclick").match(/\d+/)[0], "scans");
+    setupSelect("library-body", (r) => r.id.slice(4), "products");
     loadNeeds();
     loadPeople();
     syncThemeButton();
