@@ -896,7 +896,12 @@ async def api_undo():
     if not UNDO_STACK:
         raise HTTPException(status_code=400, detail="Nothing to undo")
     entry = UNDO_STACK.pop()
-    _apply_undo_entry(entry, REDO_STACK)
+    if entry["action"] == "batch":
+        for sub in reversed(entry["entries"]):
+            _apply_undo_entry(sub, [])
+        REDO_STACK.append(entry)
+    else:
+        _apply_undo_entry(entry, REDO_STACK)
     await sync_ha_sensors("undo", {"action": entry["action"]})
     return {"ok": True, "action": entry["action"], "stats": compute_stats()}
 
@@ -906,7 +911,12 @@ async def api_redo():
     if not REDO_STACK:
         raise HTTPException(status_code=400, detail="Nothing to redo")
     entry = REDO_STACK.pop()
-    _apply_redo_entry(entry, UNDO_STACK)
+    if entry["action"] == "batch":
+        for sub in entry["entries"]:
+            _apply_redo_entry(sub, [])
+        UNDO_STACK.append(entry)
+    else:
+        _apply_redo_entry(entry, UNDO_STACK)
     await sync_ha_sensors("redo", {"action": entry["action"]})
     return {"ok": True, "action": entry["action"], "stats": compute_stats()}
 
@@ -1088,17 +1098,49 @@ async def api_delete_scan(scan_id: int):
     return {"ok": True, "stats": compute_stats()}
 
 
+class BulkAddRequest(BaseModel):
+    barcode: str
+    count: int
+    person: str = ""
+
+
+@app.post("/api/bulk-add")
+async def api_bulk_add(req: BulkAddRequest):
+    count = max(1, min(req.count, 100))
+    ts = now_iso()
+    named = req.person in scanner_names()
+    entries = []
+    with get_conn() as conn:
+        row = conn.execute("SELECT eligible FROM products WHERE barcode = ?", (req.barcode,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Product not found")
+        for _ in range(count):
+            scan = {"barcode": req.barcode, "eligible": row["eligible"], "cashed_out": 0, "cashout_id": None, "scanned_at": ts}
+            scan["id"] = conn.execute(
+                "INSERT INTO scans (barcode, eligible, cashed_out, cashout_id, scanned_at) VALUES (?, ?, 0, NULL, ?)",
+                (req.barcode, row["eligible"], ts),
+            ).lastrowid
+            if named:
+                conn.execute("INSERT INTO scan_people (scan_id, person) VALUES (?, ?)", (scan["id"], req.person))
+            entries.append({"action": "add_scan", "scan": scan})
+    UNDO_STACK.append({"action": "batch", "entries": entries})
+    REDO_STACK.clear()
+    await sync_ha_sensors("bulk_add", {"count": count})
+    return {"added": count, "stats": compute_stats()}
+
+
 @app.post("/api/bulk-delete/scans")
 async def api_bulk_delete_scans(ids: List[int]):
-    removed = 0
+    entries = []
     with get_conn() as conn:
         for scan_id in ids:
             row = conn.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone()
             if row:
-                UNDO_STACK.append({"action": "delete_scan", "scan": dict(row)})
+                entries.append({"action": "delete_scan", "scan": dict(row)})
                 conn.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
-                removed += 1
+    removed = len(entries)
     if removed:
+        UNDO_STACK.append({"action": "batch", "entries": entries})
         REDO_STACK.clear()
     await sync_ha_sensors("scan_deleted", {"count": removed})
     return {"removed": removed, "stats": compute_stats()}
