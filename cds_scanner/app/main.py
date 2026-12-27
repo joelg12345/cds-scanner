@@ -389,6 +389,7 @@ async def lookup_open_food_facts(barcode: str) -> tuple[str, str]:
 
 @app.on_event("startup")
 async def on_startup() -> None:
+    asyncio.create_task(auto_backup_loop())
     await sync_ha_sensors("startup")
 
 
@@ -804,6 +805,36 @@ async def api_people():
 @app.get("/zxing.min.js")
 def zxing_js():
     return FileResponse(Path(__file__).parent / "zxing.min.js", media_type="application/javascript")
+
+
+BACKUP_DIR = DB_PATH.with_name("backups")
+
+
+def write_auto_backup() -> None:
+    target = BACKUP_DIR / f"cds-auto-{now_iso()[:10]}.json"
+    if target.exists():
+        return
+    BACKUP_DIR.mkdir(exist_ok=True)
+    target.write_bytes(api_backup().body)
+    for old in sorted(BACKUP_DIR.glob("cds-auto-*.json"))[:-7]:
+        old.unlink()
+
+
+async def auto_backup_loop() -> None:
+    while True:
+        try:
+            write_auto_backup()
+        except Exception as err:
+            print(f"Automatic backup failed: {err}")
+        await asyncio.sleep(3600)
+
+
+@app.get("/api/backup/latest")
+def api_latest_backup():
+    files = sorted(BACKUP_DIR.glob("cds-auto-*.json"))
+    if not files:
+        raise HTTPException(status_code=404, detail="No automatic backup yet")
+    return FileResponse(files[-1], media_type="application/json", filename=files[-1].name)
 
 
 @app.get("/api/backup")
