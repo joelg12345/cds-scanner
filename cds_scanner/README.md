@@ -55,5 +55,8 @@ In **Settings**, download a backup file, or restore one. Restoring replaces all 
 | `sensor.cds_glass_count` | Glass bottles |
 | `sensor.cds_cartons_count` | Cartons |
 
+## Who is scanning
+Type names under `people` in Configuration, or tick Home Assistant people in the app's Settings.
+
 ## Updating
 Upload the new files to the repository, then check for updates in the add-on store. See `cds_scanner/CHANGELOG.md` for changes.
