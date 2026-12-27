@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.23.1
+- Vibration through the Home Assistant app, and a test button.
+
 ## 1.23.0
 - Layouts for phones, tablets and computers. Configurable automatic backups with instructions.
 
