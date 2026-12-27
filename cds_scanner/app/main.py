@@ -1129,6 +1129,27 @@ async def api_bulk_add(req: BulkAddRequest):
     return {"added": count, "stats": compute_stats()}
 
 
+@app.get("/api/scan-times")
+def api_scan_times():
+    with get_conn() as conn:
+        rows = conn.execute("SELECT scanned_at FROM scans WHERE eligible = 1 ORDER BY id DESC LIMIT 20000").fetchall()
+    return {"times": [r[0] for r in rows], "cents": load_options()["refund_cents"]}
+
+
+@app.delete("/api/needs/{barcode}")
+async def api_remove_needs(barcode: str):
+    """Remove an unidentified drink and its scans that are still in the bag."""
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM scans WHERE barcode = ? AND cashed_out = 0", (barcode,)).fetchall()
+        conn.execute("DELETE FROM scans WHERE barcode = ? AND cashed_out = 0", (barcode,))
+        conn.execute("DELETE FROM products WHERE barcode = ? AND verified = 0", (barcode,))
+    if rows:
+        UNDO_STACK.append({"action": "batch", "entries": [{"action": "delete_scan", "scan": dict(r)} for r in rows]})
+        REDO_STACK.clear()
+    await sync_ha_sensors("product_deleted", {"barcode": barcode})
+    return {"removed": len(rows), "stats": compute_stats()}
+
+
 @app.post("/api/bulk-delete/scans")
 async def api_bulk_delete_scans(ids: List[int]):
     entries = []
