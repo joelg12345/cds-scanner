@@ -13,6 +13,7 @@ A Home Assistant add-on for tracking 10c Container Deposit Scheme drink containe
 | `refund_cents` | 10 | Refund per eligible container, in cents |
 | `bag_goal` | 100 | Eligible containers you aim for before cashing out |
 | `people` | empty | Names for household totals |
+| `backup_keep` | 7 | Daily automatic backups to keep; 0 turns them off |
 | `open_food_facts_lookup` | true | Look up unknown barcodes on Open Food Facts |
 
 ## Scanning
