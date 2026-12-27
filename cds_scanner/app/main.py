@@ -32,7 +32,7 @@ SSE_SUBSCRIBERS: List[asyncio.Queue] = []
 
 
 def load_options() -> dict:
-    defaults = {"refund_cents": 10, "open_food_facts_lookup": True, "bag_goal": 100, "people": []}
+    defaults = {"refund_cents": 10, "open_food_facts_lookup": True, "bag_goal": 100, "people": [], "backup_keep": 7}
     if OPTIONS_PATH.exists():
         try:
             data = json.loads(OPTIONS_PATH.read_text(encoding="utf-8"))
@@ -225,6 +225,7 @@ def compute_stats() -> dict:
     return {
         "eligible_count": eligible_count,
         "bag_goal": opts["bag_goal"],
+        "backup_keep": opts["backup_keep"],
         "ineligible_count": ineligible_count,
         "refund_aud": round(eligible_count * rate_aud, 2),
         "lifetime_refund_aud": round(float(lifetime_aud), 2),
@@ -811,12 +812,15 @@ BACKUP_DIR = DB_PATH.with_name("backups")
 
 
 def write_auto_backup() -> None:
+    keep = load_options()["backup_keep"]
+    if keep < 1:
+        return
     target = BACKUP_DIR / f"cds-auto-{now_iso()[:10]}.json"
     if target.exists():
         return
     BACKUP_DIR.mkdir(exist_ok=True)
     target.write_bytes(api_backup().body)
-    for old in sorted(BACKUP_DIR.glob("cds-auto-*.json"))[:-7]:
+    for old in sorted(BACKUP_DIR.glob("cds-auto-*.json"))[:-keep]:
         old.unlink()
 
 
