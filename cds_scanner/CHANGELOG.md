@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.16.0
+- Size field for new drinks, matching container type lists, and camera scanning at any angle.
+
 ## 1.15.0
 - Live History and Library, sortable columns, scanner pictures in History and tinted notifications.
 
