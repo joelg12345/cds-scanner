@@ -10,7 +10,7 @@ from typing import List, Optional
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse, FileResponse, Response
 from pydantic import BaseModel
 
 DATA_DIR = Path("/data")
@@ -727,6 +727,44 @@ def _apply_redo_entry(entry: dict, to_undo: List[dict]) -> None:
                     [c["id"], *scan_ids],
                 )
             to_undo.append(entry)
+
+
+TABLES = ("products", "scans", "cashouts")
+
+
+@app.get("/zxing.min.js")
+def zxing_js():
+    return FileResponse(Path(__file__).parent / "zxing.min.js", media_type="application/javascript")
+
+
+@app.get("/api/backup")
+def api_backup():
+    with get_conn() as conn:
+        data = {t: [dict(r) for r in conn.execute(f"SELECT * FROM {t}")] for t in TABLES}
+    name = f"cds-backup-{now_iso()[:10]}.json"
+    return Response(json.dumps({"cds_backup": 1, **data}), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.post("/api/restore")
+async def api_restore(data: dict):
+    if data.get("cds_backup") != 1 or not all(isinstance(data.get(t), list) for t in TABLES):
+        raise HTTPException(status_code=400, detail="Not a CDS Scanner backup file")
+    try:
+        with get_conn() as conn:
+            for t in TABLES:
+                columns = {r[1] for r in conn.execute(f"PRAGMA table_info({t})")}
+                conn.execute(f"DELETE FROM {t}")
+                for row in data[t]:
+                    keys = [k for k in row if k in columns]
+                    marks = ",".join("?" * len(keys))
+                    conn.execute(f"INSERT INTO {t} ({','.join(keys)}) VALUES ({marks})", [row[k] for k in keys])
+    except (sqlite3.Error, TypeError) as err:
+        raise HTTPException(status_code=400, detail=f"Restore failed, nothing changed: {err}")
+    UNDO_STACK.clear()
+    REDO_STACK.clear()
+    await sync_ha_sensors("restore", {})
+    return {"ok": True}
 
 
 @app.post("/api/undo")
