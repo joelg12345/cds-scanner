@@ -201,6 +201,21 @@
     tbody.selecting tr.picked td:first-child::before { content:"☑"; color:var(--accent); }
     tbody tr.picked td { background:var(--accent-bg); }
     tbody tr.picked { background:var(--accent-bg); box-shadow:inset 4px 0 0 var(--accent); }
+    .dlg-actions { display:flex; gap:8px; }
+    .dlg-actions button { flex:1; }
+    .chart-card { border:1px solid var(--border); border-radius:var(--radius); padding:14px; margin-bottom:16px; }
+    .chart-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px; }
+    .chart-head h3 { margin:0; }
+    .seg { display:flex; background:var(--panel-2); border-radius:10px; padding:3px; }
+    .seg button { border:none; background:none; color:var(--muted); padding:6px 14px; border-radius:8px; cursor:pointer; font-weight:600; }
+    .seg button[aria-pressed="true"] { background:var(--accent); color:var(--panel); }
+    #chart { display:flex; gap:6px; }
+    #chart .col { flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; gap:4px; }
+    #chart span { height:1.2em; font-size:.8rem; font-weight:600; }
+    #chart .track { width:100%; max-width:40px; height:130px; display:flex; align-items:flex-end; background:var(--panel-2); border-radius:8px; overflow:hidden; }
+    #chart .fill { width:100%; background:var(--accent); opacity:.65; }
+    #chart .now .fill { opacity:1; }
+    #chart small { color:var(--muted); font-size:.72rem; white-space:nowrap; }
   </style>
 </head>
 <body>
@@ -215,7 +230,10 @@
       <select id="unk-type" aria-label="Container type"></select>
       <label><input id="unk-eligible" type="checkbox"> 10c eligible</label>
       <button type="button" class="btn-primary" onclick="saveUnknown()">Save drink</button>
-      <button type="button" class="btn-ghost" onclick="document.getElementById('unknown-dialog').close()">Skip</button>
+      <div class="dlg-actions">
+        <button type="button" class="btn-ghost" onclick="document.getElementById('unknown-dialog').close()">Skip</button>
+        <button type="button" class="btn-soft-danger" id="unk-remove" onclick="removeUnknown()" hidden>Remove</button>
+      </div>
     </div>
   </dialog>
 
@@ -413,8 +431,17 @@
   <div id="tab-history" class="panel card">
     <h3>Household totals</h3>
     <div id="people-totals" style="margin-bottom:16px;"></div>
-    <h3>Eligible containers by month</h3>
-    <div id="chart" style="display:flex; align-items:flex-end; gap:8px; margin-bottom:16px;"></div>
+    <div class="chart-card">
+      <div class="chart-head">
+        <div><h3>Containers</h3><div class="muted" id="chart-sum"></div></div>
+        <div class="seg" role="group" aria-label="Chart range">
+          <button type="button" data-view="day" onclick="setView('day')">Day</button>
+          <button type="button" data-view="week" onclick="setView('week')">Week</button>
+          <button type="button" data-view="month" onclick="setView('month')">Month</button>
+        </div>
+      </div>
+      <div id="chart"></div>
+    </div>
     <div class="row" style="margin-top:0; margin-bottom:14px;">
       <input id="cashout-note" type="text" style="flex:1; min-width:200px;" placeholder="Optional payout notes..." />
       <button class="btn-primary" onclick="cashOut()">Cash Out Bag</button>
@@ -527,10 +554,15 @@
     }
 
     let unknownItem = null;
-    function askUnknown(data) {
+    let removeArmed = false;
+    function askUnknown(data, removable = false) {
       const dlg = document.getElementById("unknown-dialog");
       if (dlg.open) return;
       unknownItem = data;
+      removeArmed = false;
+      const rm = document.getElementById("unk-remove");
+      rm.hidden = !removable;
+      rm.textContent = "Remove";
       document.getElementById("unk-code").textContent = data.barcode;
       document.getElementById("unk-name").value = data.name === "Unknown Drink" ? "" : data.name;
       document.getElementById("unk-size").value = data.quantity || "";
@@ -538,6 +570,23 @@
       document.getElementById("unk-eligible").checked = true;
       dlg.showModal();
     }
+    async function removeUnknown() {
+      const rm = document.getElementById("unk-remove");
+      if (!removeArmed) {
+        removeArmed = true;
+        rm.textContent = "Tap again to remove";
+        return;
+      }
+      const res = await fetch(`api/needs/${encodeURIComponent(unknownItem.barcode)}`, { method: "DELETE" });
+      if (!res.ok) return showToast("Not removed", "Try again", false);
+      const data = await res.json();
+      document.getElementById("unknown-dialog").close();
+      if (unknownItem.barcode === lastBarcode) document.getElementById("qty-row").hidden = true;
+      updateStatsUI(data.stats);
+      loadNeeds();
+      showToast("Removed", `${data.removed} taken out of the bag`, true);
+    }
+
     async function saveUnknown() {
       const body = {
         name: document.getElementById("unk-name").value,
@@ -600,7 +649,7 @@
         b.type = "button";
         b.className = "btn-secondary";
         b.textContent = "Add details";
-        b.onclick = () => askUnknown(p);
+        b.onclick = () => askUnknown(p, true);
         line.append(text, b);
         return line;
       }));
@@ -941,17 +990,50 @@
       loadPeople();
     }
 
+    let chartView = "day";
+    function setView(view) {
+      chartView = view;
+      loadChart();
+    }
+
+    function bucketStart(date, view) {
+      const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+      if (view === "week") d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+      if (view === "month") d.setDate(1);
+      return d;
+    }
+
     async function loadChart() {
       loadPeople();
-      const rows = await (await fetch("api/monthly")).json();
-      const box = document.getElementById("chart");
-      const max = Math.max(1, ...rows.map((r) => r.count));
-      box.innerHTML = rows.map((r) => `
-        <div style="flex:1; text-align:center;">
-          <div class="muted">${r.count}<br>$${r.aud.toFixed(2)}</div>
-          <div style="height:${Math.round(r.count / max * 90) + 2}px; background:var(--accent); border-radius:6px 6px 0 0;"></div>
-          <div class="muted">${new Date(r.month + "-15").toLocaleString(undefined, { month: "short" })}</div>
-        </div>`).join("") || '<p class="muted">No scans yet.</p>';
+      const res = await fetch("api/scan-times");
+      if (!res.ok) return;
+      const { times, cents } = await res.json();
+      const view = chartView;
+      const size = { day: 7, week: 8, month: 6 }[view];
+      const buckets = [...Array(size)].map((_, i) => {
+        const d = bucketStart(new Date(), view);
+        const back = size - 1 - i;
+        if (view === "month") d.setMonth(d.getMonth() - back);
+        else d.setDate(d.getDate() - back * (view === "week" ? 7 : 1));
+        return { date: d, count: 0 };
+      });
+      times.forEach((t) => {
+        const key = bucketStart(new Date(t), view).getTime();
+        const hit = buckets.find((x) => x.date.getTime() === key);
+        if (hit) hit.count++;
+      });
+      const max = Math.max(1, ...buckets.map((x) => x.count));
+      const total = buckets.reduce((n, x) => n + x.count, 0);
+      const unit = { day: "days", week: "weeks", month: "months" }[view];
+      document.getElementById("chart-sum").textContent = `${total} eligible • $${(total * cents / 100).toFixed(2)} • last ${size} ${unit}`;
+      const format = { day: { weekday: "short" }, week: { day: "numeric", month: "short" }, month: { month: "short" } }[view];
+      document.getElementById("chart").innerHTML = buckets.map((x, i) => `
+        <div class="col${i === size - 1 ? " now" : ""}" title="${x.date.toLocaleDateString()}: ${x.count}">
+          <span>${x.count || ""}</span>
+          <div class="track"><div class="fill" style="height:${x.count / max * 100}%"></div></div>
+          <small>${x.date.toLocaleDateString(undefined, format)}</small>
+        </div>`).join("");
+      document.querySelectorAll(".seg button").forEach((btn) => btn.setAttribute("aria-pressed", btn.dataset.view === view));
     }
 
     async function showPhoto(barcode) {
