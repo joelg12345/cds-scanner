@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.0
+- Material Design Icons for container types.
+- Pick Home Assistant people in Settings, alongside names typed in Configuration.
+
 ## 1.12.0
 - Household totals. Add names in Configuration. Existing data is unchanged and copied before the upgrade.
 
