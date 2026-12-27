@@ -573,14 +573,12 @@
       const row = document.getElementById("qty-row");
       const code = qtyCode;
       row.hidden = true;
-      let added = 0;
-      for (; added < count; added++) {
-        const res = await fetch("api/scan", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ barcode: code, person: document.getElementById("who").value }) });
-        if (!res.ok) break;
-        updateStatsUI((await res.json()).stats);
-      }
-      showToast(`Added ${added} more`, added === count ? "Use Undo to remove one at a time" : "Stopped early, check the count", added === count);
+      const res = await fetch("api/bulk-add", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ barcode: code, count, person: document.getElementById("who").value }) }).catch(() => null);
+      if (!res || !res.ok) { row.hidden = false; return showToast("Not added", "Try again", false); }
+      const data = await res.json();
+      updateStatsUI(data.stats);
+      showToast(`Added ${data.added} more`, "Undo removes them all", true);
     }
 
     async function loadNeeds() {
