@@ -1013,9 +1013,11 @@ async def api_history(filter: str = "all"):
                 SELECT s.id, s.barcode, s.eligible, s.cashed_out, s.cashout_id, s.scanned_at,
                        COALESCE(p.name, 'Unknown Drink') AS name,
                        COALESCE(p.quantity, '') AS quantity,
-                       COALESCE(p.container_type, 'Unknown') AS container_type
+                       COALESCE(p.container_type, 'Unknown') AS container_type,
+                       COALESCE(sp.person, '') AS person
                 FROM scans s
                 LEFT JOIN products p ON p.barcode = s.barcode
+                LEFT JOIN scan_people sp ON sp.scan_id = s.id
                 WHERE s.cashed_out = 0
                 ORDER BY s.id DESC LIMIT 100
                 """
@@ -1026,9 +1028,11 @@ async def api_history(filter: str = "all"):
                 SELECT s.id, s.barcode, s.eligible, s.cashed_out, s.cashout_id, s.scanned_at,
                        COALESCE(p.name, 'Unknown Drink') AS name,
                        COALESCE(p.quantity, '') AS quantity,
-                       COALESCE(p.container_type, 'Unknown') AS container_type
+                       COALESCE(p.container_type, 'Unknown') AS container_type,
+                       COALESCE(sp.person, '') AS person
                 FROM scans s
                 LEFT JOIN products p ON p.barcode = s.barcode
+                LEFT JOIN scan_people sp ON sp.scan_id = s.id
                 ORDER BY s.id DESC LIMIT 100
                 """
             ).fetchall()
