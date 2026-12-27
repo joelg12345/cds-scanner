@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.0
+- New drinks now open a quick form for name, type and eligibility.
+- Added a bag goal (set in Configuration), progress bar and sensor.cds_bag_progress.
+
 ## 1.9.0
 - Barcode library is now stored in the add-on, so scanning no longer needs unpkg.com.
 - Added backup and restore in Settings.
