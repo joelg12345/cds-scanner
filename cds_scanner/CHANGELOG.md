@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.26.0
+- Record what the refund point paid, and import an edited library CSV.
+
 ## 1.24.0
 - Scan result card updates with edits, and a new bag goal bar.
 
