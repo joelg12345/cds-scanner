@@ -3,7 +3,7 @@
 A Home Assistant add-on for tracking 10c Container Deposit Scheme drink containers. Scan barcodes, see what your bag is worth and keep a history of cash-outs.
 
 ## Install
-1. In Home Assistant, open the app (formerly add-on) store.
+1. In Home Assistant, open the add-on store.
 2. Open the menu, choose **Repositories** and add `https://github.com/joelg12345/cds-scanner`.
 3. Install **CDS Scanner**, start it and turn on **Show in sidebar**.
 
@@ -19,7 +19,10 @@ A Home Assistant add-on for tracking 10c Container Deposit Scheme drink containe
 - **Live camera:** press **Start Camera**. This needs Home Assistant opened over HTTPS, including in the companion app on your home network.
 - **Photo:** works without HTTPS. Take a photo of the barcode with the file button.
 
-The camera and photo scanner load the ZXing library from the internet (unpkg.com).
+The barcode library is downloaded when the add-on is built.
+
+## Backup and restore
+In **Settings**, download a backup file, or restore one. Restoring replaces all current data.
 
 ## Screens
 - **Scan:** bag value, container counts, undo and redo, torch.
