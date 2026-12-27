@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.8.2
+- Added info and documentation pages, and fixed the project page link.
+
 ## 1.8.1
 - Clearer explanations for Advanced settings.
 
