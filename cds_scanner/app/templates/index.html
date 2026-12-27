@@ -173,6 +173,14 @@
     html[data-theme="dark"] .confirm-box.ok { color:var(--text); }
     html[data-theme="dark"] .confirm-box.no { background:var(--danger-bg); }
     html[data-theme="dark"] .badge-no, html[data-theme="dark"] .btn-soft-danger, html[data-theme="dark"] .cam-error { color:#fda4af; }
+    [hidden] { display:none !important; }
+    #who-row { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
+    #who-chips { display:flex; gap:6px; overflow-x:auto; max-width:60%; }
+    #who-chips button { flex:none; background:none; border:2px solid transparent; border-radius:50%; padding:2px; cursor:pointer; line-height:0; color:var(--text); }
+    #who-chips button[aria-pressed="true"] { border-color:var(--accent); }
+    #who-chips button > * { margin:0 !important; line-height:32px !important; }
+    .toast { background:var(--panel); color:var(--text); border:1px solid var(--border); border-left:5px solid #166534; box-shadow:0 8px 24px rgba(0,0,0,.2); }
+    .toast.no { border-left-color:var(--danger); }
   </style>
 </head>
 <body>
@@ -210,10 +218,11 @@
     <div class="card"><div class="label">Lifetime Cashed</div><div class="value" id="stat-lifetime">$0.00</div></div>
   </div>
 
-  <label id="who-row" hidden style="display:block; margin-bottom:10px;">Who is scanning?
-    <select id="who" onchange="showWho()"></select>
-    <span id="who-pic"></span>
-  </label>
+  <div id="who-row" hidden>
+    <span class="muted">Scanning as <strong id="who-name">Not specified</strong></span>
+    <div id="who-chips"></div>
+    <select id="who" hidden></select>
+  </div>
 
   <div style="margin-bottom:12px;">
     <progress id="goal-bar" value="0" max="100" style="width:100%; height:10px; accent-color:var(--accent);"></progress>
@@ -693,8 +702,18 @@
       return el;
     }
     function showWho() {
-      const name = document.getElementById("who").value;
-      document.getElementById("who-pic").replaceChildren(...(name ? [avatar(name)] : []));
+      const who = document.getElementById("who");
+      document.getElementById("who-name").textContent = who.value || "Not specified";
+      document.getElementById("who-chips").replaceChildren(...[...who.options].slice(1).map((o) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.title = o.value;
+        chip.setAttribute("aria-label", o.value);
+        chip.setAttribute("aria-pressed", who.value === o.value);
+        chip.append(avatar(o.value));
+        chip.onclick = () => { who.value = who.value === o.value ? "" : o.value; showWho(); };
+        return chip;
+      }));
     }
     function setWhoOn(on) {
       localStorage.setItem("cds_who_on", on ? "1" : "0");
