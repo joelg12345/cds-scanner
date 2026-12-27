@@ -32,7 +32,7 @@ SSE_SUBSCRIBERS: List[asyncio.Queue] = []
 
 
 def load_options() -> dict:
-    defaults = {"refund_cents": 10, "open_food_facts_lookup": True}
+    defaults = {"refund_cents": 10, "open_food_facts_lookup": True, "bag_goal": 100}
     if OPTIONS_PATH.exists():
         try:
             data = json.loads(OPTIONS_PATH.read_text(encoding="utf-8"))
@@ -209,6 +209,7 @@ def compute_stats() -> dict:
     last_scan = dict(last_row) if last_row else None
     return {
         "eligible_count": eligible_count,
+        "bag_goal": opts["bag_goal"],
         "ineligible_count": ineligible_count,
         "refund_aud": round(eligible_count * rate_aud, 2),
         "lifetime_refund_aud": round(float(lifetime_aud), 2),
@@ -278,6 +279,16 @@ async def sync_ha_sensors(event_type: str = "stats", extra: Optional[dict] = Non
             "unit_of_measurement": "containers",
             "state_class": "total",
             "icon": "mdi:bottle-soda-classic",
+        },
+    )
+    await push_ha_state(
+        "sensor.cds_bag_progress",
+        round(stats["eligible_count"] * 100 / stats["bag_goal"]),
+        {
+            "friendly_name": "CDS Bag Progress",
+            "unit_of_measurement": "%",
+            "goal": stats["bag_goal"],
+            "icon": "mdi:progress-check",
         },
     )
     await push_ha_state(
