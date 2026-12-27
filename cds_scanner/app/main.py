@@ -63,6 +63,7 @@ def backup_before_upgrade() -> None:
 def init_db() -> None:
     backup_before_upgrade()
     with get_conn() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS cashout_paid (cashed_out_at TEXT PRIMARY KEY, paid REAL NOT NULL)")
         conn.execute("CREATE TABLE IF NOT EXISTS scan_people (scan_id INTEGER PRIMARY KEY, person TEXT NOT NULL)")
         conn.execute(
             """
@@ -759,7 +760,7 @@ def _apply_redo_entry(entry: dict, to_undo: List[dict]) -> None:
             to_undo.append(entry)
 
 
-TABLES = ("products", "scans", "cashouts", "scan_people")
+TABLES = ("products", "scans", "cashouts", "scan_people", "cashout_paid")
 
 
 def selected_ha_people() -> list:
@@ -1083,7 +1084,7 @@ async def api_history(filter: str = "all"):
                 """
             ).fetchall()
         cashouts = conn.execute(
-            "SELECT * FROM cashouts ORDER BY id DESC LIMIT 50"
+            "SELECT c.*, p.paid FROM cashouts c LEFT JOIN cashout_paid p ON p.cashed_out_at = c.cashed_out_at ORDER BY c.id DESC LIMIT 50"
         ).fetchall()
     return {
         "scans": [dict(r) for r in scans],
@@ -1178,6 +1179,64 @@ async def api_bulk_delete_products(barcodes: List[str]):
         removed = conn.executemany("DELETE FROM products WHERE barcode = ?", [(b,) for b in barcodes]).rowcount
     await sync_ha_sensors("product_deleted", {"count": removed})
     return {"removed": removed, "stats": compute_stats()}
+
+
+class PaidRequest(BaseModel):
+    cashed_out_at: str
+    paid: Optional[float] = None
+
+
+@app.post("/api/cashout-paid")
+async def api_cashout_paid(req: PaidRequest):
+    with get_conn() as conn:
+        conn.execute("DELETE FROM cashout_paid WHERE cashed_out_at = ?", (req.cashed_out_at,))
+        if req.paid is not None and req.paid >= 0:
+            conn.execute("INSERT INTO cashout_paid (cashed_out_at, paid) VALUES (?, ?)", (req.cashed_out_at, round(req.paid, 2)))
+    await sync_ha_sensors("cashout_paid")
+    return {"ok": True}
+
+
+class CsvImportRequest(BaseModel):
+    text: str
+
+
+@app.post("/api/import-library")
+async def api_import_library(req: CsvImportRequest):
+    """Add or update drinks from an edited library export. Nothing is deleted."""
+    reader = csv.DictReader(io.StringIO(req.text.lstrip("\ufeff")))
+    if not {"barcode", "name"} <= set(reader.fieldnames or []):
+        raise HTTPException(status_code=400, detail="The file needs barcode and name columns")
+    added = updated = skipped = 0
+    yes = ("1", "true", "yes")
+    with get_conn() as conn:
+        for row in reader:
+            code = (row.get("barcode") or "").strip()
+            name = (row.get("name") or "").strip()
+            # Spreadsheets can turn barcodes into 9.3E+12, which would be a wrong barcode.
+            if not name or not code or not all(c.isalnum() or c in "-_" for c in code):
+                skipped += 1
+                continue
+            old = conn.execute("SELECT * FROM products WHERE barcode = ?", (code,)).fetchone()
+
+            def value(key, default):
+                return row[key].strip() if row.get(key) is not None else (old[key] if old else default)
+
+            def flag(key):
+                text = (row.get(key) or "").strip().lower()
+                return int(text in yes) if text else (old[key] if old else 0)
+
+            eligible = flag("eligible")
+            conn.execute(
+                "INSERT OR REPLACE INTO products (barcode, name, quantity, container_type, eligible, verified, notes, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (code, name, value("quantity", ""), normalize_type(value("container_type", "Unknown")),
+                 eligible, flag("verified"), value("notes", ""), now_iso()),
+            )
+            if old and old["eligible"] != eligible:
+                conn.execute("UPDATE scans SET eligible = ? WHERE barcode = ? AND cashed_out = 0", (eligible, code))
+            added, updated = added + (not old), updated + bool(old)
+    await sync_ha_sensors("library_import")
+    return {"added": added, "updated": updated, "skipped": skipped, "stats": compute_stats()}
 
 
 @app.post("/api/cashout")
