@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem("cds_theme") || "light"; } catch (e) {}</script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>CDS Scanner</title>
@@ -127,6 +128,51 @@
     }
     .toast.show { transform: translateY(0); opacity: 1; }
     .toast.no { border-color: var(--danger); }
+
+    /* 1.7.0 refresh */
+    :root { --bg:#0e1714; --panel:#16221e; --panel-2:#20302a; --border:#2b3d36; --text:#eef5f1; --muted:#9db3a9; --accent:#ffc83d; --accent-bg:rgba(255,200,61,.12); --info:#7dd3b0; --radius:14px; }
+    body { background:var(--bg); max-width:760px; }
+    .card { box-shadow:none; }
+    .label, th { text-transform:none; letter-spacing:0; font-size:.82rem; }
+    .kpi-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+    .kpi-grid .card:nth-child(2) { grid-column:1/-1; order:-1; background:var(--accent); color:#241a00; border:none; }
+    .kpi-grid .card:nth-child(2) .label, .kpi-grid .card:nth-child(2) .value { color:#241a00; }
+    .kpi-grid .card:nth-child(2) .value { font-size:2.8rem; }
+    .kpi-grid .card:not(:nth-child(2)) { padding:10px 12px; }
+    .kpi-grid .value:not(.money) { font-size:1.3rem; }
+    .type-grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:0; background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); }
+    .type-grid .type-card { background:none; border:none; text-align:center; padding:10px 4px; }
+    .tab-btn.active { background:var(--accent); color:#241a00; box-shadow:none; }
+    input[type="text"], input[type="datetime-local"], input[type="number"], select, textarea { background:var(--bg); }
+    .btn-primary { color:#241a00; }
+    .pill-toggle.on { color:var(--accent); border-color:var(--accent); }
+    h2 { margin:0; font-size:1.15rem; }
+    .pref-list { display:grid; gap:8px; margin:12px 0 18px; }
+    .pref-list .pill-toggle { justify-content:space-between; border-radius:11px; padding:13px 14px; font-size:.92rem; }
+    #advanced summary { cursor:pointer; font-weight:600; padding:8px 0; }
+    #advanced input { width:100%; margin-top:4px; padding:10px 12px; border-radius:10px; border:1px solid var(--border); color:var(--text); }
+    :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+    /* 1.7.1 professional light theme */
+    :root { color-scheme:light; --bg:#f4f6f8; --panel:#fff; --panel-2:#eef1f5; --border:#dce1e8; --text:#17202e; --muted:#5b6677; --accent:#1f4e8c; --accent-bg:#e8eff8; --info:#1f4e8c; --danger:#b42318; --danger-bg:#fdecea; --radius:10px; }
+    .kpi-grid .card:nth-child(2), .kpi-grid .card:nth-child(2) .label, .kpi-grid .card:nth-child(2) .value, .tab-btn.active, .btn-primary { color:#fff; }
+    .value.money { color:#166534; }
+    .confirm-box { background:var(--panel); }
+    .confirm-box.ok, .badge-ok { background:#e7f5ec; border-color:#86c79c; }
+    .badge-ok { color:#166534; }
+    .badge-no, .btn-soft-danger, .cam-error { color:#8f1d14; }
+    @media (max-width:680px) { .nav-tabs { background:var(--panel); } }
+
+    /* dark mode: original colour scheme */
+    html[data-theme="dark"] { color-scheme:dark; --bg:#0a0f1c; --panel:#121a2e; --panel-2:#18223b; --border:rgba(148,163,184,.16); --text:#f1f5f9; --muted:#94a3b8; --accent:#10b981; --accent-bg:rgba(16,185,129,.14); --info:#38bdf8; --danger:#f43f5e; --danger-bg:rgba(244,63,94,.14); }
+    html[data-theme="dark"] body { background:linear-gradient(180deg,#0d1528 0%,#0a0f1c 280px) no-repeat #0a0f1c; }
+    html[data-theme="dark"] .kpi-grid .card:nth-child(2), html[data-theme="dark"] .kpi-grid .card:nth-child(2) .label, html[data-theme="dark"] .kpi-grid .card:nth-child(2) .value, html[data-theme="dark"] .tab-btn.active, html[data-theme="dark"] .btn-primary { color:#052e16; }
+    html[data-theme="dark"] .value.money { color:#34d399; }
+    html[data-theme="dark"] .confirm-box { background:#0c1324; }
+    html[data-theme="dark"] .confirm-box.ok, html[data-theme="dark"] .badge-ok { background:var(--accent-bg); border-color:rgba(16,185,129,.55); color:#6ee7b7; }
+    html[data-theme="dark"] .confirm-box.ok { color:var(--text); }
+    html[data-theme="dark"] .confirm-box.no { background:var(--danger-bg); }
+    html[data-theme="dark"] .badge-no, html[data-theme="dark"] .btn-soft-danger, html[data-theme="dark"] .cam-error { color:#fda4af; }
   </style>
 </head>
 <body>
@@ -138,10 +184,6 @@
       <p id="sync-status">Connecting live sync • USB auto-capture armed</p>
     </div>
     <div class="toolbar">
-      <button class="pill-toggle on" id="toggle-sound" onclick="togglePref('sound')">Sound: ON</button>
-      <button class="pill-toggle on" id="toggle-vib" onclick="togglePref('vib')">Vibrate: ON</button>
-      <button class="pill-toggle on" id="toggle-autoparse" onclick="togglePref('autoPauseCam')">Auto-Pause Cam: ON</button>
-      <button class="pill-toggle" id="toggle-torch" onclick="toggleTorch()" disabled>Torch: OFF</button>
       <button class="btn-secondary" id="btn-undo" onclick="undoAction()" disabled>Undo</button>
       <button class="btn-secondary" id="btn-redo" onclick="redoAction()" disabled>Redo</button>
     </div>
@@ -166,6 +208,32 @@
     <button class="tab-btn" onclick="showTab('add', this)">Add / Bulk</button>
     <button class="tab-btn" onclick="showTab('library', this)">Library</button>
     <button class="tab-btn" onclick="showTab('history', this)">History</button>
+    <button class="tab-btn" onclick="showTab('settings', this)">Settings</button>
+  </div>
+
+  <div id="tab-settings" class="panel card">
+    <h2>Settings</h2>
+    <p class="muted">Saved on this device.</p>
+    <div class="pref-list">
+      <button type="button" class="pill-toggle" id="toggle-theme" onclick="toggleTheme()">Dark mode: OFF</button>
+      <button class="pill-toggle on" id="toggle-sound" onclick="togglePref('sound')">Sound: ON</button>
+      <button class="pill-toggle on" id="toggle-vib" onclick="togglePref('vib')">Vibrate: ON</button>
+      <button class="pill-toggle on" id="toggle-autoparse" onclick="togglePref('autoPauseCam')">Auto-Pause Cam: ON</button>
+    </div>
+    <details id="advanced">
+      <summary style="cursor:pointer;">Advanced settings</summary>
+      <div style="display:grid; gap:8px; margin-top:8px;">
+        <label>Wait between camera scans (ms) <input type="number" data-adv="cooldown" aria-describedby="help-cooldown" min="500" max="10000" step="100"></label>
+        <p class="muted" id="help-cooldown" style="margin:-4px 0 10px;">After a scan, the camera ignores barcodes for this long. Raise it if one container gets counted twice; lower it to scan faster. 1000 ms is 1 second. Default: 1800.</p>
+        <label>How often the camera looks (ms) <input type="number" data-adv="interval" aria-describedby="help-interval" min="100" max="2000" step="50"></label>
+        <p class="muted" id="help-interval" style="margin:-4px 0 10px;">The pause between attempts to read a barcode. Lower reacts faster but uses more battery; raise it if your phone gets warm or laggy. Default: 350.</p>
+        <label>USB scanner: longest gap between digits (ms) <input type="number" data-adv="keyGap" aria-describedby="help-keyGap" min="50" max="2000" step="10"></label>
+        <p class="muted" id="help-keyGap" style="margin:-4px 0 10px;">A USB scanner types the digits one at a time. A longer gap than this starts a new barcode. Raise it if barcodes arrive cut short. Default: 320.</p>
+        <label>USB scanner: wait before counting (ms) <input type="number" data-adv="flush" aria-describedby="help-flush" min="100" max="3000" step="50"></label>
+        <p class="muted" id="help-flush" style="margin:-4px 0 10px;">If your scanner does not send Enter, the barcode is counted after this much quiet. Raise it if partial barcodes get counted. Default: 450.</p>
+        <button type="button" class="btn-secondary" onclick="resetAdvanced()">Reset to defaults</button>
+      </div>
+    </details>
   </div>
 
   <div id="tab-scan" class="panel active card">
@@ -179,6 +247,12 @@
         </select>
       </div>
     </form>
+
+    <label class="muted" style="display:block; margin-top:8px;">No live camera? Take a photo of the barcode:
+      <input type="file" accept="image/*" capture="environment" onchange="scanPhoto(this)">
+    </label>
+
+    <div class="row"><button class="pill-toggle" id="toggle-torch" onclick="toggleTorch()" disabled>Torch: OFF</button></div>
 
     <div class="cam-error" id="cam-error"></div>
 
@@ -342,6 +416,71 @@
     let hidBuffer = "";
     let hidLastKey = 0;
     let hidFlushTimer = null;
+
+    const ADV_DEFAULTS = { cooldown: 1800, interval: 350, keyGap: 320, flush: 450 };
+    const adv = {};
+    function loadAdvanced() {
+      document.querySelectorAll("[data-adv]").forEach((el) => {
+        const key = el.dataset.adv;
+        const set = (raw) => {
+          const n = Number(raw) || ADV_DEFAULTS[key];
+          adv[key] = Math.min(Number(el.max), Math.max(Number(el.min), n));
+          el.value = adv[key];
+        };
+        set(localStorage.getItem(`cds_adv_${key}`));
+        el.onchange = async () => {
+          set(el.value);
+          localStorage.setItem(`cds_adv_${key}`, adv[key]);
+          if (key === "interval" && camActive) await startCamera();
+        };
+      });
+    }
+    async function resetAdvanced() {
+      Object.keys(ADV_DEFAULTS).forEach((k) => localStorage.removeItem(`cds_adv_${k}`));
+      loadAdvanced();
+      if (camActive) await startCamera();
+    }
+
+    async function scanPhoto(input) {
+      const file = input.files[0];
+      if (!file) return;
+      const errEl = document.getElementById("cam-error");
+      errEl.style.display = "none";
+      const url = URL.createObjectURL(file);
+      try {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        const hints = new Map([[ZXing.DecodeHintType.TRY_HARDER, true]]);
+        const result = await new ZXing.BrowserMultiFormatReader(hints).decodeFromImageUrl(canvas.toDataURL("image/jpeg"));
+        await submitBarcode(result.getText());
+      } catch (err) {
+        errEl.textContent = "No barcode found in that photo. Try closer, with the barcode flat and well lit.";
+        errEl.style.display = "block";
+      } finally {
+        URL.revokeObjectURL(url);
+        input.value = "";
+      }
+    }
+
+    function syncThemeButton() {
+      const dark = document.documentElement.dataset.theme === "dark";
+      const btn = document.getElementById("toggle-theme");
+      btn.textContent = `Dark mode: ${dark ? "ON" : "OFF"}`;
+      btn.classList.toggle("on", dark);
+    }
+
+    function toggleTheme() {
+      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      localStorage.setItem("cds_theme", next);
+      syncThemeButton();
+    }
 
     function syncPrefButtons() {
       const sBtn = document.getElementById("toggle-sound");
@@ -523,7 +662,7 @@
       if (isEditing) return;
 
       const now = Date.now();
-      if (now - hidLastKey > 320) hidBuffer = "";
+      if (now - hidLastKey > adv.keyGap) hidBuffer = "";
       hidLastKey = now;
 
       if (e.key === "Enter" || e.key === "NumpadEnter") {
@@ -538,7 +677,7 @@
       if (e.key.length === 1 && /[0-9A-Za-z\-_]/.test(e.key)) {
         hidBuffer += e.key;
         clearTimeout(hidFlushTimer);
-        hidFlushTimer = setTimeout(flushHidBuffer, 450);
+        hidFlushTimer = setTimeout(flushHidBuffer, adv.flush);
       }
     });
 
@@ -696,7 +835,7 @@
       const banner = document.getElementById("paused-banner");
 
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        errEl.textContent = "Camera API is unavailable in this browser context (HTTPS or Home Assistant Ingress is required).";
+        errEl.textContent = "Camera API is unavailable in this browser context (open Home Assistant over HTTPS, or use the photo option above).";
         errEl.style.display = "block";
         return;
       }
@@ -710,7 +849,7 @@
         ZXing.BarcodeFormat.CODE_128, ZXing.BarcodeFormat.CODE_39,
         ZXing.BarcodeFormat.ITF, ZXing.BarcodeFormat.DATA_MATRIX, ZXing.BarcodeFormat.QR_CODE,
       ]);
-      codeReader = new ZXing.BrowserMultiFormatReader(hints, 350);
+      codeReader = new ZXing.BrowserMultiFormatReader(hints, adv.interval);
 
       const selectedId = document.getElementById("camera-select").value;
       const constraintCandidates = selectedId
@@ -732,7 +871,7 @@
           await codeReader.decodeFromConstraints(constraints, "video", async (result) => {
             if (result) {
               const now = Date.now();
-              if (now - lastScanTime < 1800) return;
+              if (now - lastScanTime < adv.cooldown) return;
               lastScanTime = now;
               const code = result.getText();
               if (prefs.autoPauseCam) stopCamera(true);
@@ -1057,6 +1196,8 @@
       }
     }
 
+    loadAdvanced();
+    syncThemeButton();
     syncPrefButtons();
     populateCameraList();
     connectLiveSync();
