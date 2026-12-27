@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>CDS Scanner</title>
-  <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+  <script src="zxing.min.js"></script>
   <style>
     :root {
       --bg: #0a0f1c;
@@ -220,6 +220,10 @@
       <button class="pill-toggle on" id="toggle-vib" onclick="togglePref('vib')">Vibrate: ON</button>
       <button class="pill-toggle on" id="toggle-autoparse" onclick="togglePref('autoPauseCam')">Auto-Pause Cam: ON</button>
     </div>
+    <h3>Backup and restore</h3>
+    <p class="muted">Backup downloads your library, history and cash-outs. Restore replaces everything with the file you choose.</p>
+    <p><a class="btn-secondary" href="api/backup" download>Download backup</a></p>
+    <label class="muted">Restore from a backup <input type="file" accept=".json,application/json" onchange="restoreBackup(this)"></label>
     <details id="advanced">
       <summary style="cursor:pointer;">Advanced settings</summary>
       <div style="display:grid; gap:8px; margin-top:8px;">
@@ -466,6 +470,17 @@
         URL.revokeObjectURL(url);
         input.value = "";
       }
+    }
+
+    async function restoreBackup(input) {
+      const file = input.files[0];
+      if (!file) return;
+      if (confirm("Replace all current data with this backup?")) {
+        const res = await fetch("api/restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: await file.text() });
+        if (res.ok) location.reload();
+        else showToast("Restore failed", "Check that this is a CDS Scanner backup file", false);
+      }
+      input.value = "";
     }
 
     function syncThemeButton() {
