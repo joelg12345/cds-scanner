@@ -226,7 +226,7 @@
     <button class="tab-btn active" onclick="showTab('scan', this)">Scan</button>
     <button class="tab-btn" onclick="showTab('add', this)">Add / Bulk</button>
     <button class="tab-btn" onclick="showTab('library', this)">Library</button>
-    <button class="tab-btn" onclick="showTab('history', this)">History</button>
+    <button class="tab-btn" onclick="showTab('history', this); loadChart()">History</button>
     <button class="tab-btn" onclick="showTab('settings', this)">Settings</button>
   </div>
 
@@ -293,7 +293,8 @@
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
         <div>
           <div class="muted" id="confirm-sub">Confirmed</div>
-          <div style="font-size:1.15rem; font-weight:700; margin-top:2px;" id="res-name"></div>
+          <img id="res-photo" alt="" hidden style="float:right; max-width:72px; max-height:96px; border-radius:8px;">
+      <div style="font-size:1.15rem; font-weight:700; margin-top:2px;" id="res-name"></div>
           <div class="muted" id="res-meta"></div>
         </div>
         <span class="badge" id="res-badge"></span>
@@ -381,6 +382,8 @@
   </div>
 
   <div id="tab-history" class="panel card">
+    <h3>Eligible containers by month</h3>
+    <div id="chart" style="display:flex; align-items:flex-end; gap:8px; margin-bottom:16px;"></div>
     <div class="row" style="margin-top:0; margin-bottom:14px;">
       <input id="cashout-note" type="text" style="flex:1; min-width:200px;" placeholder="Optional payout notes..." />
       <button class="btn-primary" onclick="cashOut()">Cash Out Bag</button>
@@ -670,10 +673,38 @@
       }
     }
 
+    async function loadChart() {
+      const rows = await (await fetch("api/monthly")).json();
+      const box = document.getElementById("chart");
+      const max = Math.max(1, ...rows.map((r) => r.count));
+      box.innerHTML = rows.map((r) => `
+        <div style="flex:1; text-align:center;">
+          <div class="muted">${r.count}<br>$${r.aud.toFixed(2)}</div>
+          <div style="height:${Math.round(r.count / max * 90) + 2}px; background:var(--accent); border-radius:6px 6px 0 0;"></div>
+          <div class="muted">${new Date(r.month + "-15").toLocaleString(undefined, { month: "short" })}</div>
+        </div>`).join("") || '<p class="muted">No scans yet.</p>';
+    }
+
+    async function showPhoto(barcode) {
+      const img = document.getElementById("res-photo");
+      img.hidden = true;
+      const { url } = await (await fetch(`api/photo/${encodeURIComponent(barcode)}`)).json();
+      if (url && lastBarcode === barcode) { img.src = url; img.hidden = false; }
+    }
+
+    function bigMark(ok) {
+      const el = document.createElement("div");
+      el.textContent = ok ? "✓" : "✗";
+      el.style.cssText = `position:fixed; top:35%; left:50%; transform:translate(-50%,-50%); width:140px; height:140px; border-radius:50%; display:grid; place-items:center; font-size:90px; color:#fff; z-index:99; pointer-events:none; background:${ok ? "#166534" : "#b42318"};`;
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 700);
+    }
+
     function renderConfirmation(data, subText, withFeedback = true) {
       lastBarcode = data.barcode;
       const box = document.getElementById("confirm-box");
       box.style.display = "block";
+      document.getElementById("res-photo").hidden = true;
       box.className = "confirm-box " + (data.eligible ? "ok" : "no");
       document.getElementById("confirm-sub").textContent = subText;
       document.getElementById("res-name").textContent = data.name;
@@ -684,6 +715,8 @@
       badge.className = "badge " + (data.eligible ? "badge-ok" : "badge-no");
       if (withFeedback) {
         playFeedback(data.eligible);
+        bigMark(data.eligible);
+        showPhoto(data.barcode);
         showToast(data.name, `${subText} • ${data.barcode}`, data.eligible);
       }
     }
@@ -1266,6 +1299,8 @@
     }
 
     loadAdvanced();
+    [["can", "🥫"], ["plastic", "🧴"], ["glass", "🍾"], ["carton", "🧃"]].forEach(([k, icon]) =>
+      document.getElementById(`type-${k}`).insertAdjacentHTML("beforebegin", `<div style="font-size:1.4rem;">${icon}</div>`));
     syncThemeButton();
     syncPrefButtons();
     populateCameraList();
