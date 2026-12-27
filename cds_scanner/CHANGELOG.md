@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0
+- Barcode library is now stored in the add-on, so scanning no longer needs unpkg.com.
+- Added backup and restore in Settings.
+
 ## 1.8.2
 - Added info and documentation pages, and fixed the project page link.
 
