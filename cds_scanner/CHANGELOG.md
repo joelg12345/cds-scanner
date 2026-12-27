@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.24.0
+- Scan result card updates with edits, and a new bag goal bar.
+
 ## 1.23.2
 - Needs details and people now update on all devices, with a catch-up after sleep or reconnection.
 
