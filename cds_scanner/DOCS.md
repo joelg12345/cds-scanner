@@ -31,6 +31,8 @@ In **Settings**, download a backup file, or restore one. Restoring replaces all 
 - **Scan:** bag value, container counts, undo and redo, torch.
 - **Add / Bulk:** add one drink by hand, or import many, one per line: `barcode,name,type,eligible,size`.
 - **Removing several:** press **Select**, tap the rows, then remove them together.
+- **Cash-out check:** enter the amount paid in the Cash Out Log to see any difference.
+- **Import CSV:** export the Library, edit it and import it. Drinks are added or updated, never removed. Keep barcodes formatted as text.
 - **Sorting:** tap a column heading in Library or History; tap again to reverse.
 - **Library:** search, edit, remove and export your drinks.
 - **History:** review scans, see a chart by day, week or month, cash out the bag and export CSV. Product photos come from Open Food Facts when available. **Clear Cash Out Log** removes payout receipts but keeps scan history.
