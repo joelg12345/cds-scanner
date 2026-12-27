@@ -1,5 +1,5 @@
 name: "CDS Scanner"
-version: "1.21.2"
+version: "1.21.3"
 url: "https://github.com/joelg12345/cds-scanner"
 slug: "cds_scanner"
 description: "10c Container Deposit Scheme barcode scanner, local library, container-type sensors, live multi-device sync, and Home Assistant integration."
