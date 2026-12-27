@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.12.0
+- Household totals. Add names in Configuration. Existing data is unchanged and copied before the upgrade.
+
 ## 1.11.0
 - Monthly chart on History, container icons, product photos and a large tick or cross after each scan.
 
