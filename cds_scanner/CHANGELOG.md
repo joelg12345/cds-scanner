@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.21.2
+- Select button moved beside the filters and search, and added Deselect all.
+
+## 1.21.1
+- Fixed tapping rows to select them.
+
+## 1.21.0
+- Select and remove several items at once in History and Library.
+
 ## 1.20.1
 - Quantity stepper moved into the scan result card.
 
