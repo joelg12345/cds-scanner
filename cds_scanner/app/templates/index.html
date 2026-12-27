@@ -194,6 +194,13 @@
     .stepper { display:flex; border:1px solid var(--border); border-radius:10px; overflow:hidden; }
     .stepper button { width:40px; border:none; background:var(--panel-2); color:var(--text); font-size:1.2rem; cursor:pointer; }
     #qty-row .stepper input { width:56px; border:none; text-align:center; padding:8px 0; background:var(--panel); color:var(--text); appearance:textfield; }
+    .select-bar { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+    tbody.selecting tr { cursor:pointer; }
+    tbody.selecting :is(button, select, input, a) { pointer-events:none; }
+    tbody.selecting td:first-child::before { content:"☐"; float:left; margin-right:10px; font-size:1.4rem; line-height:1; }
+    tbody.selecting tr.picked td:first-child::before { content:"☑"; color:var(--accent); }
+    tbody tr.picked td { background:var(--accent-bg); }
+    tbody tr.picked { background:var(--accent-bg); box-shadow:inset 4px 0 0 var(--accent); }
   </style>
 </head>
 <body>
@@ -727,6 +734,77 @@
           th.onkeydown = (e) => { if (e.key === "Enter") th.click(); };
         });
       });
+    }
+
+    function setupSelect(bodyId, getKey, url, noun) {
+      const body = document.getElementById(bodyId), table = body.closest("table");
+      const picked = new Set();
+      let on = false, armed = false;
+      const bar = document.createElement("div");
+      bar.className = "select-bar";
+      const make = (text, cls) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = cls; b.textContent = text;
+        bar.append(b);
+        return b;
+      };
+      const toggle = make("Select", "btn-secondary"), all = make("Select all", "btn-ghost"), remove = make("", "btn-soft-danger");
+      table.before(bar);
+      const host = bodyId === "history-body"
+        ? document.getElementById("hist-filter-all").parentElement
+        : document.getElementById("search-input").parentElement;
+      host.append(toggle);
+      const paint = () => {
+        const keys = [...body.rows].map(getKey);
+        picked.forEach((k) => { if (!keys.includes(k)) picked.delete(k); });
+        [...body.rows].forEach((row) => {
+          const sel = on && picked.has(getKey(row));
+          row.classList.toggle("picked", sel);
+          if (on) { row.tabIndex = 0; row.setAttribute("aria-selected", sel); }
+          else { row.removeAttribute("tabindex"); row.removeAttribute("aria-selected"); }
+        });
+        body.classList.toggle("selecting", on);
+        toggle.textContent = on ? "Cancel" : "Select";
+        bar.hidden = !on;
+        all.textContent = keys.length && picked.size === keys.length ? "Deselect all" : "Select all";
+        remove.disabled = !picked.size;
+        remove.textContent = armed ? `Tap again to remove ${picked.size}` : `Remove ${picked.size} selected`;
+      };
+      toggle.onclick = () => { on = !on; armed = false; picked.clear(); paint(); };
+      all.onclick = () => {
+        armed = false;
+        if (body.rows.length && picked.size === body.rows.length) picked.clear();
+        else [...body.rows].forEach((r) => picked.add(getKey(r)));
+        paint();
+      };
+      remove.onclick = async () => {
+        if (!armed) { armed = true; return paint(); }
+        armed = false;
+        remove.disabled = true;
+        let failed = 0, stats = null;
+        for (const key of picked) {
+          const res = await fetch(url(key), { method: "DELETE" });
+          if (!res.ok) { failed++; continue; }
+          stats = (await res.json()).stats || stats;
+        }
+        const done = picked.size - failed;
+        on = false; picked.clear(); paint();
+        if (stats) updateStatsUI(stats); else refreshLists();
+        showToast(`Removed ${done} ${noun}`, failed ? `${failed} could not be removed` : "", !failed);
+      };
+      const pick = (e) => {
+        const row = e.target.closest("tr");
+        if (!on || !row) return;
+        e.preventDefault(); e.stopPropagation();
+        const key = getKey(row);
+        if (!picked.delete(key)) picked.add(key);
+        armed = false;
+        paint();
+      };
+      table.addEventListener("click", pick, true);
+      body.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") pick(e); });
+      new MutationObserver(paint).observe(body, { childList: true });
+      paint();
     }
 
     function updateStatsUI(s) {
@@ -1558,6 +1636,8 @@
     ["res-type", "man-type", "bulk-type", "unk-type"].forEach((id) => { document.getElementById(id).innerHTML = typeOptions("Unknown"); });
     loadAdvanced();
     setupSorting();
+    setupSelect("history-body", (r) => r.querySelector('[onclick^="deleteScan"]')?.getAttribute("onclick").match(/\d+/)[0], (id) => `api/scans/${id}`, "scans");
+    setupSelect("library-body", (r) => r.id.slice(4), (code) => `api/products/${encodeURIComponent(code)}`, "drinks");
     loadNeeds();
     loadPeople();
     syncThemeButton();
