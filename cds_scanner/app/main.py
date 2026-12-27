@@ -32,7 +32,7 @@ SSE_SUBSCRIBERS: List[asyncio.Queue] = []
 
 
 def load_options() -> dict:
-    defaults = {"refund_cents": 10, "open_food_facts_lookup": True, "bag_goal": 100}
+    defaults = {"refund_cents": 10, "open_food_facts_lookup": True, "bag_goal": 100, "people": []}
     if OPTIONS_PATH.exists():
         try:
             data = json.loads(OPTIONS_PATH.read_text(encoding="utf-8"))
@@ -48,8 +48,22 @@ def get_conn() -> sqlite3.Connection:
     return conn
 
 
+def backup_before_upgrade() -> None:
+    """Copy an existing database once, before the household table is first added."""
+    target = DB_PATH.with_name("cds_scanner_pre_household.db")
+    if not DB_PATH.exists() or target.exists():
+        return
+    src, dst = sqlite3.connect(DB_PATH), sqlite3.connect(target)
+    with dst:
+        src.backup(dst)
+    src.close()
+    dst.close()
+
+
 def init_db() -> None:
+    backup_before_upgrade()
     with get_conn() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS scan_people (scan_id INTEGER PRIMARY KEY, person TEXT NOT NULL)")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS products (
@@ -107,6 +121,7 @@ app = FastAPI(title="CDS Scanner")
 
 class ScanRequest(BaseModel):
     barcode: str
+    person: str = ""
 
 
 class ManualDrinkRequest(BaseModel):
@@ -537,6 +552,8 @@ async def api_scan(req: ScanRequest):
             (code, int(eligible), ts),
         )
         scan_id = cur.lastrowid
+        if req.person in load_options()["people"]:
+            conn.execute("INSERT INTO scan_people (scan_id, person) VALUES (?, ?)", (scan_id, req.person))
 
     UNDO_STACK.append(
         {
@@ -740,7 +757,17 @@ def _apply_redo_entry(entry: dict, to_undo: List[dict]) -> None:
             to_undo.append(entry)
 
 
-TABLES = ("products", "scans", "cashouts")
+TABLES = ("products", "scans", "cashouts", "scan_people")
+
+
+@app.get("/api/people")
+def api_people():
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT p.person, COUNT(*) AS total, SUM(s.cashed_out = 0) AS bag FROM scan_people p "
+            "JOIN scans s ON s.id = p.scan_id WHERE s.eligible = 1 GROUP BY p.person ORDER BY total DESC"
+        ).fetchall()
+    return {"people": load_options()["people"], "totals": [dict(r) for r in rows]}
 
 
 @app.get("/zxing.min.js")
@@ -759,14 +786,14 @@ def api_backup():
 
 @app.post("/api/restore")
 async def api_restore(data: dict):
-    if data.get("cds_backup") != 1 or not all(isinstance(data.get(t), list) for t in TABLES):
+    if data.get("cds_backup") != 1 or not all(isinstance(data.get(t), list) for t in TABLES[:3]):
         raise HTTPException(status_code=400, detail="Not a CDS Scanner backup file")
     try:
         with get_conn() as conn:
             for t in TABLES:
                 columns = {r[1] for r in conn.execute(f"PRAGMA table_info({t})")}
                 conn.execute(f"DELETE FROM {t}")
-                for row in data[t]:
+                for row in data.get(t, []):
                     keys = [k for k in row if k in columns]
                     marks = ",".join("?" * len(keys))
                     conn.execute(f"INSERT INTO {t} ({','.join(keys)}) VALUES ({marks})", [row[k] for k in keys])
